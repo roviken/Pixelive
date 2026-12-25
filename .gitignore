@@ -136,3 +136,28 @@ crashlytics-build.properties
 
 # Auto-generated cache in Assets folder
 /[Aa]ssets/[Ss]ceneDependencyCache*
+
+# Pixelive Unity client (/client/)
+/client/Library/
+/client/Temp/
+/client/Obj/
+/client/Logs/
+/client/UserSettings/
+/client/Build/
+/client/Builds/
+/client/.utmp/
+/client/MemoryCaptures/
+/client/Recordings/
+
+# Restricted / licensed external art assets
+/client/Assets/ExternalArt/
+/client/Assets/ExternalArt.meta
+
+# Node.js / build outputs
+node_modules/
+dist/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
