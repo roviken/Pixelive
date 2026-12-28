@@ -695,13 +695,32 @@ namespace Pixelive
     /// Pure snapshot-to-UI mapper for 8-player town + independent 2-seat north gate readiness.
     /// Strict rules:
     /// - Top-left shows "小镇 {n}/8" (or "小镇 —/8" when unsynced; never estimates).
-    /// - Bottom-center shows "北门席位 {r}/2 已到齐" independently (or "北门席位 —/2" when unsynced).
-    /// - "已到齐" (seats occupied) is strictly distinguished from "已准备" (self seated status).
+    /// - Bottom-center shows strict 3-state seat copy independently of self ready/spectator status:
+    ///   unsynced -> "北门席位 —/2 · 状态同步中",
+    ///   0/2 -> "北门席位 0/2 · 等待入席",
+    ///   1/2 -> "北门席位 1/2 · 等待另一人",
+    ///   2/2 (readyCount >= readyRequired) -> "北门席位 2/2 已到齐".
     /// - Whenever self.ready == true (EVEN AT readyCount == 2 / phase == "ready_complete"),
     ///   player MUST remain allowed to actively click "取消准备" -> setReady { ready: false }.
     /// </summary>
     public static class PixeliveReadyStateEvaluator
     {
+        public static string FormatSeatCountStatus(int readyCount, int required)
+        {
+            int safeRequired = required > 0 ? required : PixeliveProtocol.ReadyRequiredDefault;
+            if (readyCount < 0)
+            {
+                return $"北门席位 —/{safeRequired}";
+            }
+            if (readyCount >= safeRequired)
+            {
+                return $"北门席位 {readyCount}/{safeRequired} 已到齐";
+            }
+            return readyCount == 0
+                ? $"北门席位 0/{safeRequired} · 等待入席"
+                : $"北门席位 {readyCount}/{safeRequired} · 等待另一人";
+        }
+
         public static ReadyHudViewModel Evaluate(WorldSnapshot snapshot, string selfSessionId, string roomIdFallback, bool busy)
         {
             if (snapshot == null || !snapshot.HasValidPlayers)
@@ -711,7 +730,7 @@ namespace Pixelive
                     : $"小镇 —/{PixeliveProtocol.MaxPlayers} · {roomIdFallback}";
                 return new ReadyHudViewModel(
                     roomBarText: unsyncedRoom,
-                    statusLineText: $"北门席位 —/{PixeliveProtocol.ReadyRequiredDefault} 已到齐 · 状态同步中",
+                    statusLineText: $"{FormatSeatCountStatus(-1, PixeliveProtocol.ReadyRequiredDefault)} · 状态同步中",
                     readyButtonText: "状态同步中",
                     readyButtonEnabled: false,
                     targetReadyOnClick: false,
@@ -747,7 +766,7 @@ namespace Pixelive
             {
                 return new ReadyHudViewModel(
                     roomBarText: roomBar,
-                    statusLineText: $"北门席位 —/{PixeliveProtocol.ReadyRequiredDefault} 已到齐 · 状态同步中",
+                    statusLineText: $"{FormatSeatCountStatus(-1, PixeliveProtocol.ReadyRequiredDefault)} · 状态同步中",
                     readyButtonText: "状态同步中",
                     readyButtonEnabled: false,
                     targetReadyOnClick: false,
@@ -764,22 +783,15 @@ namespace Pixelive
             int selfReadySeat = snapshot.ResolveReadySeatIndex(self);
             bool selfIsReady = self.ready;
             bool seatsFull = readyCount >= required || snapshot.phase == PixelivePhases.ReadyComplete;
+            string seatSummary = FormatSeatCountStatus(readyCount, required);
 
             string selfBadge = selfIsReady
                 ? (selfReadySeat >= 0 ? $"你：已准备（席 {selfReadySeat + 1}）" : "你：已准备")
                 : (self.inReadyZone ? "你：未准备（准备区内）" : "你：未准备（旁观）");
 
-            string statusLine;
-            if (seatsFull)
-            {
-                statusLine = selfIsReady
-                    ? $"北门席位 {readyCount}/{required} 已到齐 · {selfBadge}"
-                    : $"北门席位 {readyCount}/{required} 已到齐 · 满席旁观（你未准备）";
-            }
-            else
-            {
-                statusLine = $"北门席位 {readyCount}/{required} 已到齐 · {selfBadge}";
-            }
+            string statusLine = (seatsFull && !selfIsReady)
+                ? $"{seatSummary} · 满席旁观（你未准备）"
+                : $"{seatSummary} · {selfBadge}";
 
             // CRITICAL RULE (never regress):
             // Whenever self.ready == true (INCLUDING readyCount == 2 / phase == "ready_complete"),

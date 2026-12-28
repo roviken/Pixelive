@@ -60,6 +60,7 @@ namespace Pixelive
         public const float TitleFontSize = 44f;
         public const float ButtonFontSize = 30f;
         public const float WorldNicknameFontSize = 19f;
+        public const string RareHanHintText = "可用（生僻字框显□，头顶显?，原名保留）";
 
         private readonly UIDocument document;
         private readonly PanelSettings panelSettings;
@@ -792,7 +793,7 @@ namespace Pixelive
             landmarkCard.Add(landmarkCardCloseButton);
             townScreen.Add(landmarkCard);
 
-            // Bottom-center North-Gate status row: "北门席位 {r}/2 已到齐 · ..."
+            // Bottom-center North-Gate status row: strict 3-state seat count copy + independent self status
             statusRow = new VisualElement();
             statusRow.style.position = Position.Absolute;
             statusRow.style.left = (SafeContentWidth - 780f) * 0.5f;
@@ -805,7 +806,7 @@ namespace Pixelive
             statusRow.style.paddingRight = 16f;
             ApplyPanelBorder(statusRow, NightBluePanel, CreamWhite, 2f, 10f);
 
-            statusLineLabel = new Label("北门席位 —/2 已到齐 · 状态同步中");
+            statusLineLabel = new Label("北门席位 —/2 · 状态同步中");
             statusLineLabel.style.fontSize = BodyFontSize;
             statusLineLabel.style.color = CreamWhite;
             statusLineLabel.style.unityTextAlign = TextAnchor.MiddleCenter;
@@ -1434,7 +1435,7 @@ namespace Pixelive
         public void ResetTownHudDisconnected()
         {
             roomBarLabel.text = "小镇 —/8 · 连接已中断";
-            statusLineLabel.text = "北门席位 —/2 已到齐 · 连接已中断";
+            statusLineLabel.text = "北门席位 —/2 · 连接已中断";
             statusLineLabel.style.color = ErrorTint;
             lastTargetReadyOnClick = false;
             readyButton.text = "连接已中断";
@@ -1532,7 +1533,7 @@ namespace Pixelive
                 PixeliveNicknameValidator.SanitizeForFontDisplay(check.Trimmed, fontGlyphChecker, out bool hadRareFallback);
                 if (hadRareFallback)
                 {
-                    nicknameHintLabel.text = "昵称可用（生僻字在当前字库中将以 ? 显示，原名完整保留）";
+                    nicknameHintLabel.text = RareHanHintText;
                     nicknameHintLabel.style.color = WarnTint;
                 }
                 else
