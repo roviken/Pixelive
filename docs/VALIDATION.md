@@ -41,7 +41,9 @@ Chrome 无头测试启用 SwiftShader 支持，控制台报告 Hidden/CoreSRP/Co
 | `tick_regression.mjs` 回归 | 通过（`legacy=16.00Hz`, `deadline-15.625ms=20.00Hz`, `stall-reanchor`, `stop-cancel`, `speed+lease`）。 |
 | `smoke.mjs` 8 人集成测试 | 通过（房间 `ROOhPl0WL`，`maxWorldBytes=3160`，`finalVersion=389`）。 |
 | 中文昵称集成测试 | 通过（`crossSession=[圣诞小明->圣诞小明, 雪宝Player_1->雪宝Player_1, 一二三四五六七八九十甲乙丙丁->一二三四五六七八九十甲乙, <>?????->Guest-XE6-]`；全 12 字中文 8 人包长 `3402–3406 B`，距 `4096 B` 余量 `690 B`）。 |
-| `bench_8p_60s.mjs`（本次 `DURATION_MS=10000`） | 通过（房间 `t_k0y655c`，静止 8 人 201 帧/`19.92 Hz`/avg `49.97 ms`/max `65.18 ms`/`3123 B`；并发移动 8 人 203 帧/`19.88 Hz`/avg `49.99 ms`/max `64.69 ms`/`3138–3164 B`；`mismatches=0`, `monotonicViolations=0`, `errors=0`, `disconnects=0`, `lt25=0`, `gt150=0`）。 |
+| `bench_8p_60s.mjs`（完整 `DURATION_MS=60000`） | 通过（房间 `m1IcEPj-P`，静止 8 人 1201 帧/`19.99 Hz`/avg `50.00 ms`/p95 `62.89 ms`/max `66.37 ms`/`3123 B`；并发移动 8 人 1202 帧/`19.98 Hz`/avg `49.99 ms`/p95 `62.77 ms`/max `64.53 ms`/`3136–3169 B`；`uniqueVersions=1202`, `sharedComparisons=8414`, `mismatches=0`, `monotonicViolations=0`, `errors=0`, `disconnects=0`, `lt25=0`, `gt150=0`）。 |
+| Unity Win64 构建（`6000.3.28f1`） | 通过（清理旧路径残留缓存 `Library/Bee` 后，`client/Logs/Win64-p02.log`：`Build Finished, Result: Success.`，`client/Builds/Win/Pixelive.exe` 生成于 `2026-12-28 15:31:05`）。 |
+| Unity WebGL 构建（`6000.3.28f1`） | 通过（`client/Logs/WebGL-p02.log`：`Build Finished, Result: Success.`，`client/Builds/Web/index.html` 生成于 `2026-12-28 15:38:50`）。 |
 
 ## 2. 资产与 Git LFS 核对（实测）
 
@@ -52,6 +54,5 @@ Chrome 无头测试启用 SwiftShader 支持，控制台报告 Hidden/CoreSRP/Co
 
 ## 3. 未测与待收口项
 
-- **待实机验证**：`fe92b96` 的 Win64 / WebGL 重新构建、`8` 个真实客户端（Win64 + 硬件加速浏览器 WebGL 混合）同房演示验收及截图证据（Issue `#3`、`#15`）。
-- **待流程收口**：`master` 仍停留在 `ebf9f9b`，尚未创建/合入 Phase 02 PR，代码复审（Issue `#6`、`#16`）尚未留档，16 个 GitHub Issue（`#1–#16`）仍处于 `OPEN`。
-- **完整 60s 压测**：本次基准测试使用 `DURATION_MS=10000` 快验，正式发版前可补跑完整 60s。
+- **待实机演示验收**：`8` 个真实客户端（Win64 + 硬件加速浏览器 WebGL 混合）同房演示验收、音画解锁与截图证据（Issue `#3`、`#15`）。
+- **待流程收口**：PR `#17`（`dev/phase-01` → `master`）代码复审（Issue `#6`、`#16`）与剩余 12 个 Issue 的核销关单。
