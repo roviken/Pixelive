@@ -67,8 +67,8 @@
 *.physicsMaterial2D     unity-yaml
 
 # Exclude from GitHub stats and diffs: third-party plugins, packages lock file
-Assets/Plugins/**           linguist-generated
-Packages/packages-lock.json linguist-generated
+client/Assets/Plugins/**           linguist-generated
+client/Packages/packages-lock.json linguist-generated
 
 # Unity LFS
 *.cubemap               lfs
@@ -129,6 +129,9 @@ Packages/packages-lock.json linguist-generated
 *.jpg                   lfs
 *.pict                  lfs
 *.png                   lfs
+*.ase                   lfs
+*.aseprite              lfs
+*.psb                   lfs
 *.psd                   lfs
 *.tga                   lfs
 *.tif                   lfs
@@ -169,3 +172,6 @@ Packages/packages-lock.json linguist-generated
 
 # Exceptions for .asset files such as lightning pre-baking
 LightingData.asset     binary
+
+# Keep existing documentation evidence screenshots as regular Git blobs
+docs/evidence/*.png     !lfs -filter -diff -merge binary
