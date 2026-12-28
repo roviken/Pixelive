@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "scripts": {
     "test": "node smoke.mjs",
+    "test:battle": "node battle_smoke.mjs",
     "build": "tsc",
     "start": "node dist/world.js"
   },

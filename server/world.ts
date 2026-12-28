@@ -1,5 +1,6 @@
 import { Room, Server, type Client } from "@colyseus/core";
 import { WebSocketTransport } from "@colyseus/ws-transport";
+import { BattleRoom } from "./arena.js";
 import {
   MAP_CONFIG,
   MAX_TOWN_CLIENTS,
@@ -289,6 +290,7 @@ class World extends Room {
 
 const server = new Server({ transport: new WebSocketTransport({ maxPayload: 4096 }) });
 server.define("world", World);
+server.define("battle", BattleRoom);
 const port = Number(process.env.PORT || 2567);
 const host = process.env.HOST || "127.0.0.1";
 await server.listen(port, host);
