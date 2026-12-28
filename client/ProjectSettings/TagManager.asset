@@ -2,7 +2,7 @@
 %TAG !u! tag:unity3d.com,2011:
 --- !u!78 &1
 TagManager:
-  serializedVersion: 2
+  serializedVersion: 3
   tags: []
   layers:
   - Default
@@ -41,3 +41,23 @@ TagManager:
   - name: Default
     uniqueID: 0
     locked: 0
+  - name: Ground
+    uniqueID: 101
+    locked: 0
+  - name: GroundDecal
+    uniqueID: 102
+    locked: 0
+  - name: WorldDynamic
+    uniqueID: 103
+    locked: 0
+  - name: Overhead
+    uniqueID: 104
+    locked: 0
+  - name: WeatherVFX
+    uniqueID: 105
+    locked: 0
+  - name: WorldUI
+    uniqueID: 106
+    locked: 0
+  m_RenderingLayers:
+  - Default

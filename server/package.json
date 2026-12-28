@@ -1,0 +1,20 @@
+{
+  "name": "server",
+  "version": "1.0.0",
+  "scripts": {
+    "test": "node smoke.mjs",
+    "build": "tsc",
+    "start": "node dist/world.js"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@colyseus/core": "0.18.30",
+    "@colyseus/ws-transport": "0.18.5"
+  },
+  "devDependencies": {
+    "@colyseus/sdk": "0.18.10",
+    "@types/node": "22.20.8",
+    "typescript": "5.9.3"
+  },
+  "type": "module"
+}

@@ -1,0 +1,295 @@
+import { Room, Server, type Client } from "@colyseus/core";
+import { WebSocketTransport } from "@colyseus/ws-transport";
+import {
+  MAP_CONFIG,
+  MAX_TOWN_CLIENTS,
+  MOVE_LEASE_MS,
+  POSITION_EPSILON,
+  READY_REQUIRED,
+  READY_ZONE,
+  TICK_MS,
+  WORLD_FEATURES,
+  allocateReadySeat,
+  allocateSeat,
+  computeReadyState,
+  createSeatTable,
+  createTickScheduler,
+  evaluateActionStub,
+  evaluateInteract,
+  isInReadyZone,
+  isSetReadyPayload,
+  normalizeActorKind,
+  normalizeName,
+  normalizeRoleId,
+  parseMoveInput,
+  pickSpawnPoint,
+  releaseReadySeat,
+  releaseSeat,
+  resolvePosition,
+  stepPlayerPosition,
+  toPublicPlayer,
+  type LandmarkInteractEvent,
+  type PlayerState,
+  type ReadyNotice,
+  type TickSchedulerHandle,
+  type WorldPhase,
+  type WorldSnapshot,
+} from "./plaza.js";
+
+type JoinOptions = {
+  name?: unknown;
+  roleId?: unknown;
+  actorKind?: unknown;
+};
+
+class World extends Room {
+  maxClients = MAX_TOWN_CLIENTS;
+  private players = new Map<string, PlayerState>();
+  private seats: (string | null)[] = createSeatTable(MAX_TOWN_CLIENTS);
+  private readySeats: [string | null, string | null] = [null, null];
+  private stateVersion = 1;
+  private readyCount = 0;
+  private phase: WorldPhase = "plaza";
+  private tickScheduler: TickSchedulerHandle | null = null;
+  private tickCount = 0;
+
+  onCreate() {
+    this.onMessage("move", (client, input: unknown) => {
+      const p = this.players.get(client.sessionId);
+      if (!p) return;
+      const parsed = parseMoveInput(input);
+      if (!parsed) return;
+      p.dx = parsed.dx;
+      p.dy = parsed.dy;
+      p.until = Date.now() + MOVE_LEASE_MS;
+    });
+
+    this.onMessage("setReady", (client, payload: unknown) => {
+      const p = this.players.get(client.sessionId);
+      if (!p || !isSetReadyPayload(payload)) return;
+
+      if (payload.ready) {
+        if (!p.inReadyZone) {
+          const notice: ReadyNotice = { code: "NOT_IN_READY_ZONE" };
+          client.send("readyNotice", notice);
+          return;
+        }
+        if (p.readySeatIndex !== null) {
+          return;
+        }
+        const slot = allocateReadySeat(this.readySeats, p.id);
+        if (slot === null) {
+          const notice: ReadyNotice = { code: "READY_SEATS_FULL" };
+          client.send("readyNotice", notice);
+          return;
+        }
+        p.readySeatIndex = slot;
+        p.ready = true;
+        this.recomputeAggregate();
+        this.stateVersion += 1;
+        return;
+      }
+
+      // ready: false -> only release this player's own ready seat; spectators are a no-op
+      if (p.readySeatIndex === null) {
+        return;
+      }
+      releaseReadySeat(this.readySeats, p.id, p.readySeatIndex);
+      p.readySeatIndex = null;
+      p.ready = false;
+      this.recomputeAggregate();
+      this.stateVersion += 1;
+    });
+
+    this.onMessage("interact", (client, payload: unknown) => {
+      const p = this.players.get(client.sessionId);
+      if (!p) return;
+      const now = Date.now();
+      const result = evaluateInteract(p, payload, now);
+      if (!result.ok) {
+        client.send("actionAck", result.ack);
+        return;
+      }
+      p.lastInteractAt = now;
+      const evt: LandmarkInteractEvent = {
+        playerId: p.id,
+        name: p.name,
+        seatIndex: p.seatIndex,
+        landmarkId: result.landmark.id,
+        action: result.action,
+        at: now,
+      };
+      this.broadcast("landmarkInteract", evt);
+      client.send("actionAck", {
+        accepted: true,
+        landmarkId: result.landmark.id,
+        action: result.action,
+      });
+    });
+
+    this.onMessage("action", (client, payload: unknown) => {
+      const p = this.players.get(client.sessionId);
+      if (!p) return;
+      const now = Date.now();
+      const { ack, updateCooldown } = evaluateActionStub(p, payload, now);
+      if (updateCooldown) {
+        p.lastActionAt = now;
+      }
+      client.send("actionAck", ack);
+    });
+
+    this.tickScheduler = createTickScheduler(
+      (dt) => {
+        this.stepSimulation(dt);
+      },
+      { tickMs: TICK_MS },
+    );
+    this.tickScheduler.start();
+  }
+
+  onDispose() {
+    this.tickScheduler?.stop();
+    this.tickScheduler = null;
+    console.log("dispose", this.roomId, "ticks", this.tickCount, "version", this.stateVersion);
+  }
+
+  onJoin(client: Client, options?: JoinOptions) {
+    const id = client.sessionId;
+    const seatIndex = allocateSeat(this.seats, id);
+    if (seatIndex === null) {
+      throw new Error("room_full");
+    }
+
+    const rawSpawn = pickSpawnPoint(seatIndex, this.players.values());
+    const spawn = resolvePosition(rawSpawn.x, rawSpawn.y);
+    const player: PlayerState = {
+      id,
+      name: normalizeName(options?.name, id),
+      seatIndex,
+      roleId: normalizeRoleId(options?.roleId),
+      actorKind: normalizeActorKind(options?.actorKind),
+      x: spawn.x,
+      y: spawn.y,
+      inReadyZone: isInReadyZone(spawn.x, spawn.y),
+      ready: false,
+      readySeatIndex: null,
+      dx: 0,
+      dy: 0,
+      until: 0,
+      lastInteractAt: 0,
+      lastActionAt: 0,
+    };
+
+    this.players.set(id, player);
+    this.recomputeAggregate();
+    this.stateVersion += 1;
+    console.log(
+      "join",
+      this.roomId,
+      id,
+      "seat",
+      seatIndex,
+      "role",
+      player.roleId,
+      "actor",
+      player.actorKind,
+      "size",
+      this.players.size,
+    );
+  }
+
+  onLeave(client: Client) {
+    const removed = this.players.get(client.sessionId);
+    if (!removed) return;
+    this.players.delete(client.sessionId);
+    releaseSeat(this.seats, client.sessionId, removed.seatIndex);
+    if (removed.readySeatIndex !== null) {
+      releaseReadySeat(this.readySeats, client.sessionId, removed.readySeatIndex);
+    }
+    this.recomputeAggregate();
+    this.stateVersion += 1;
+    console.log(
+      "leave",
+      this.roomId,
+      client.sessionId,
+      "seat",
+      removed.seatIndex,
+      "readySeat",
+      removed.readySeatIndex,
+      "size",
+      this.players.size,
+    );
+  }
+
+  private stepSimulation(dt: number) {
+    this.tickCount += 1;
+    const now = Date.now();
+    let changed = false;
+
+    for (const p of this.players.values()) {
+      if (now > p.until || (p.dx === 0 && p.dy === 0)) continue;
+      const resolved = stepPlayerPosition(p.x, p.y, p.dx, p.dy, dt);
+      const moved =
+        Math.abs(resolved.x - p.x) > POSITION_EPSILON ||
+        Math.abs(resolved.y - p.y) > POSITION_EPSILON;
+      if (moved) {
+        p.x = resolved.x;
+        p.y = resolved.y;
+        changed = true;
+      }
+      const nextInZone = isInReadyZone(p.x, p.y);
+      if (nextInZone !== p.inReadyZone) {
+        p.inReadyZone = nextInZone;
+        changed = true;
+      }
+      if (!p.inReadyZone && p.readySeatIndex !== null) {
+        releaseReadySeat(this.readySeats, p.id, p.readySeatIndex);
+        p.readySeatIndex = null;
+        p.ready = false;
+        changed = true;
+      }
+    }
+
+    if (this.recomputeAggregate()) {
+      changed = true;
+    }
+    if (changed) {
+      this.stateVersion += 1;
+    }
+
+    this.broadcast("world", this.serializeWorld());
+  }
+
+  private recomputeAggregate(): boolean {
+    const next = computeReadyState(this.readySeats);
+    const changed = next.readyCount !== this.readyCount || next.phase !== this.phase;
+    this.readyCount = next.readyCount;
+    this.phase = next.phase;
+    return changed;
+  }
+
+  private serializeWorld(): string {
+    const snapshot: WorldSnapshot = {
+      roomId: this.roomId,
+      stateVersion: this.stateVersion,
+      phase: this.phase,
+      maxClients: MAX_TOWN_CLIENTS,
+      townCount: this.players.size,
+      readyCount: this.readyCount,
+      readyRequired: READY_REQUIRED,
+      readySeats: [this.readySeats[0], this.readySeats[1]],
+      features: { ...WORLD_FEATURES },
+      map: MAP_CONFIG,
+      readyZone: READY_ZONE,
+      players: Array.from(this.players.values(), toPublicPlayer),
+    };
+    return JSON.stringify(snapshot);
+  }
+}
+
+const server = new Server({ transport: new WebSocketTransport({ maxPayload: 4096 }) });
+server.define("world", World);
+const port = Number(process.env.PORT || 2567);
+const host = process.env.HOST || "127.0.0.1";
+await server.listen(port, host);
+console.log("Pixelive listening", `${host}:${port}`);

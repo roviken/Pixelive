@@ -1,0 +1,24 @@
+/* Global Pixelive P02 UI styles: CJK font + readable disabled buttons */
+:root {
+    -unity-font-definition: resource("Fonts/NotoSansSC-Regular");
+    -unity-font: resource("Fonts/NotoSansSC-Regular");
+}
+
+Label,
+Button,
+TextField,
+TextInput,
+.unity-label,
+.unity-button,
+.unity-text-field,
+.unity-text-element,
+.unity-base-text-field__input {
+    -unity-font-definition: resource("Fonts/NotoSansSC-Regular");
+    -unity-font: resource("Fonts/NotoSansSC-Regular");
+}
+
+.unity-disabled,
+.unity-button:disabled,
+Button:disabled {
+    opacity: 1;
+}
