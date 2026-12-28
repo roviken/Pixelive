@@ -10,15 +10,15 @@ namespace Pixelive
     /// <summary>
     /// Self-contained Phase 03 Snowball Battle client manager.
     /// Zero-regression entry button overlaid in town -> connects to Colyseus "battle" room,
-    /// renders the 28x28 isometric arena with existing PixeliveArtCatalog assets,
+    /// renders the authored Snowbell Arena prefab,
     /// handles WASD move + click/space throw + R ready/rematch, shows CJK Battle HUD,
     /// live leaderboard, results overlay, and clean return to Christmas Town.
     /// </summary>
     public sealed class PixeliveBattleClient : MonoBehaviour
     {
-        private const string ServerUrl = "ws://127.0.0.1:2567";
+
         private const float SendInterval = 0.08f;
-        private const float CameraOrthoSize = 6.2f;
+        private static readonly Vector3 ArenaOffset = new Vector3(128f, 0f, 0f);
 
         private sealed class ActorVisual
         {
@@ -42,6 +42,7 @@ namespace Pixelive
         }
 
         private static PixeliveBattleClient instance;
+        public static bool IsBattleActive => instance != null && (instance.inBattle || instance.connecting);
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Bootstrap()
@@ -95,7 +96,6 @@ namespace Pixelive
         private readonly HashSet<string> scratchIds = new HashSet<string>();
         private readonly List<string> staleIds = new List<string>();
 
-        private Sprite fallbackTileSprite;
         private Sprite fallbackBallSprite;
         private Sprite fallbackShieldSprite;
         private Sprite fallbackPowerupSprite;
@@ -104,9 +104,12 @@ namespace Pixelive
         private float nextThrowAllowedAt;
         private Vector2 lastFacing = new Vector2(1f, 0f);
         private Vector2Int lastMoveInput;
-        private bool savedCamValid;
-        private Vector3 savedCamPos;
-        private float savedCamOrtho;
+        private SnowbellArenaLayout sceneArena;
+        private SnowbellArenaLayout activeArena;
+        private Camera battleCamera;
+        private Camera townCamera;
+        private VisualElement townUi;
+        private StyleEnum<DisplayStyle> townUiDisplay;
 
         private void Awake()
         {
@@ -124,6 +127,8 @@ namespace Pixelive
                 hasFont = true;
             }
             CreateFallbackSprites();
+            sceneArena = FindFirstObjectByType<SnowbellArenaLayout>();
+            if (sceneArena != null && Camera.main != null) sceneArena.Frame(Camera.main);
             BuildUi();
         }
 
@@ -131,7 +136,6 @@ namespace Pixelive
         {
             LeaveBattleInternal(restoreTown: false);
             if (panelSettings != null) Destroy(panelSettings);
-            if (fallbackTileSprite != null) Destroy(fallbackTileSprite);
             if (fallbackBallSprite != null) Destroy(fallbackBallSprite);
             if (fallbackShieldSprite != null) Destroy(fallbackShieldSprite);
             if (fallbackPowerupSprite != null) Destroy(fallbackPowerupSprite);
@@ -139,11 +143,6 @@ namespace Pixelive
 
         private void CreateFallbackSprites()
         {
-            var texTile = new Texture2D(2, 2);
-            texTile.SetPixels(new[] { Color.white, Color.white, Color.white, Color.white });
-            texTile.Apply();
-            fallbackTileSprite = Sprite.Create(texTile, new Rect(0, 0, 2, 2), new Vector2(0.5f, 0.5f), 2f);
-
             var texBall = new Texture2D(16, 16);
             for (int y = 0; y < 16; y++)
             for (int x = 0; x < 16; x++)
@@ -196,6 +195,7 @@ namespace Pixelive
             panelSettings.referenceResolution = new Vector2Int(1920, 1080);
             panelSettings.screenMatchMode = PanelScreenMatchMode.Expand;
             panelSettings.sortingOrder = 200;
+            panelSettings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("PixeliveTheme");
 
             uiDoc = gameObject.AddComponent<UIDocument>();
             uiDoc.panelSettings = panelSettings;
@@ -222,6 +222,7 @@ namespace Pixelive
             townEntryButton.style.borderBottomLeftRadius = 10f;
             townEntryButton.style.borderBottomRightRadius = 10f;
             root.Add(townEntryButton);
+            townEntryButton.style.display = sceneArena == null ? DisplayStyle.None : DisplayStyle.Flex;
 
             // Battle HUD Root
             battleHudRoot = new VisualElement();
@@ -261,7 +262,7 @@ namespace Pixelive
             topBar.Add(countLabel);
 
             // Top-right return button + leaderboard
-            hudReturnBtn = new Button(() => LeaveBattleInternal(restoreTown: true)) { text = "返回小镇" };
+            hudReturnBtn = new Button(() => LeaveBattleInternal(restoreTown: true)) { text = sceneArena == null ? "返回小镇" : "退出房间" };
             ApplyFont(hudReturnBtn);
             hudReturnBtn.style.position = Position.Absolute;
             hudReturnBtn.style.top = 24f;
@@ -362,7 +363,7 @@ namespace Pixelive
             readyRematchBtn.style.backgroundColor = (Color)new Color32(255, 202, 97, 255);
             readyRematchBtn.style.color = (Color)new Color32(33, 26, 32, 255);
 
-            returnTownBtn = new Button(() => LeaveBattleInternal(restoreTown: true)) { text = "返回小镇" };
+            returnTownBtn = new Button(() => LeaveBattleInternal(restoreTown: true)) { text = sceneArena == null ? "返回小镇" : "退出房间" };
             ApplyFont(returnTownBtn);
             returnTownBtn.style.fontSize = 24f;
             returnTownBtn.style.marginLeft = 16f;
@@ -389,16 +390,31 @@ namespace Pixelive
             return l;
         }
 
-        public async void EnterBattleFromTown()
+        private bool fromPortal;
+        private Action<string> portalNotice;
+
+        public static void EnterPortal(string json, Action<string> notice)
+        {
+            if (instance == null) return;
+            var seat = JsonUtility.FromJson<SeatReservation>(json);
+            if (string.IsNullOrEmpty(seat?.sessionId)) { notice("传送失败，请重新准备"); return; }
+            instance.JoinBattle(seat, notice);
+        }
+
+        private void EnterBattleFromTown() => JoinBattle(null, null);
+
+        private async void JoinBattle(SeatReservation seat, Action<string> notice)
         {
             if (inBattle || connecting) return;
             connecting = true;
+            fromPortal = seat != null;
+            portalNotice = notice;
             townEntryButton.SetEnabled(false);
             townEntryButton.text = "匹配中...";
 
             try
             {
-                var client = new Colyseus.Client(ServerUrl);
+                var client = new Colyseus.Client(PixeliveProtocol.DefaultEndpoint);
                 var opts = new Dictionary<string, object>
                 {
                     { "name", $"Player_{UnityEngine.Random.Range(100, 999)}" },
@@ -406,33 +422,30 @@ namespace Pixelive
                     { "actorKind", PixeliveActorKinds.Human },
                 };
 
-                battleRoom = await client.JoinOrCreate("battle", opts);
-                battleRoom.OnMessage<string>("battle", OnBattleSnapshot);
-                battleRoom.OnMessage<BattleEventDto>("battleEvent", OnBattleEvent);
-                battleRoom.OnLeave += OnBattleLeave;
-
+                var joined = fromPortal ? await client.ConsumeSeatReservation<NoState>(seat) : await client.JoinOrCreate("battle", opts);
+                if (this == null)
+                {
+                    await joined.Leave(true);
+                    return;
+                }
+                battleRoom = joined;
+                BuildArenaScene();
                 inBattle = true;
                 connecting = false;
                 townEntryButton.style.display = DisplayStyle.None;
                 battleHudRoot.style.display = DisplayStyle.Flex;
+                joined.OnMessage<string>("battle", OnBattleSnapshot);
+                joined.OnMessage<BattleEventDto>("battleEvent", OnBattleEvent);
+                joined.OnLeave += OnBattleLeave;
 
-                var cam = Camera.main;
-                if (cam != null)
-                {
-                    savedCamValid = true;
-                    savedCamPos = cam.transform.position;
-                    savedCamOrtho = cam.orthographicSize;
-                    cam.orthographicSize = CameraOrthoSize;
-                }
-
-                BuildArenaScene();
-                ShowToast("已进入雪球竞技场，点击「准备」开赛");
+                ShowToast(fromPortal ? "传送成功，等待队友入场" : "已进入雪球竞技场，点击「准备」开赛");
             }
             catch (Exception ex)
             {
-                connecting = false;
-                townEntryButton.SetEnabled(true);
-                townEntryButton.text = "进入雪球大战";
+                if (this == null) return;
+                LeaveBattleInternal(restoreTown: true);
+                townEntryButton.text = "连接失败 · 重试";
+                notice?.Invoke("传送失败，请在北门重新准备");
                 Debug.LogError($"[PixeliveBattle] Failed to join battle room: {ex.Message}");
             }
         }
@@ -455,30 +468,39 @@ namespace Pixelive
             if (centerOverlay != null) centerOverlay.style.display = DisplayStyle.None;
             if (townEntryButton != null)
             {
-                townEntryButton.style.display = DisplayStyle.Flex;
+                townEntryButton.style.display = sceneArena == null ? DisplayStyle.None : DisplayStyle.Flex;
                 townEntryButton.SetEnabled(true);
                 townEntryButton.text = "进入雪球大战";
             }
 
-            if (restoreTown && savedCamValid && Camera.main != null)
-            {
-                Camera.main.transform.position = savedCamPos;
-                Camera.main.orthographicSize = savedCamOrtho;
-                savedCamValid = false;
-            }
+            if (restoreTown && townCamera != null) townCamera.enabled = true;
+            if (townUi != null) townUi.style.display = townUiDisplay;
+            townCamera = null;
+            townUi = null;
         }
 
         private void OnBattleLeave(int code)
         {
             if (!inBattle) return;
             LeaveBattleInternal(restoreTown: true);
+            portalNotice?.Invoke("竞技场连接已结束，可在北门重新准备");
         }
 
         private void OnBattleSnapshot(string raw)
         {
+            if (!inBattle) return;
             try
             {
-                latest = JsonUtility.FromJson<BattleSnapshotDto>(raw);
+                var snapshot = JsonUtility.FromJson<BattleSnapshotDto>(raw);
+                if (activeArena == null || snapshot?.config?.mapRevision != activeArena.MapRevision)
+                {
+                    Debug.LogWarning($"[PixeliveBattle] Map revision mismatch. Client: {activeArena?.MapRevision}, server: {snapshot?.config?.mapRevision}.");
+                    LeaveBattleInternal(restoreTown: true);
+                    townEntryButton.text = "地图版本不一致 · 重试";
+                    portalNotice?.Invoke("竞技场地图版本不一致");
+                    return;
+                }
+                latest = snapshot;
             }
             catch (Exception ex)
             {
@@ -534,6 +556,7 @@ namespace Pixelive
                 return;
             }
             var self = FindSelf();
+            if (fromPortal) return;
             bool nextReady = self == null || !self.ready;
             _ = battleRoom.Send("setReady", new Dictionary<string, object> { { "ready", nextReady } });
         }
@@ -556,52 +579,32 @@ namespace Pixelive
 
         private void BuildArenaScene()
         {
-            DestroyArenaScene();
-            arenaRoot = new GameObject("PixeliveBattleArena");
-            arenaRoot.transform.position = new Vector3(0f, 0f, -0.5f);
-
-            // Ground diamond backdrop
-            var groundGo = new GameObject("ArenaGround");
-            groundGo.transform.SetParent(arenaRoot.transform, false);
-            var gsr = groundGo.AddComponent<SpriteRenderer>();
-            gsr.sprite = fallbackTileSprite;
-            gsr.color = new Color(0.76f, 0.86f, 0.96f, 1f);
-            gsr.sortingOrder = -50;
-            groundGo.transform.localScale = new Vector3(28f, 14f, 1f);
-            groundGo.transform.rotation = Quaternion.Euler(0, 0, 0);
-
-            // Decorative cover pillars matching server ARENA_CONFIG.obstacles
-            Vector2[] circleCovers =
+            if (sceneArena != null)
             {
-                new Vector2(-5.5f, 5.5f),
-                new Vector2(5.5f, 5.5f),
-                new Vector2(-5.5f, -5.5f),
-                new Vector2(5.5f, -5.5f),
-            };
-            Sprite coverSprite = catalog != null ? catalog.PropSnowballPile : fallbackPowerupSprite;
-            foreach (var c in circleCovers)
+                activeArena = sceneArena;
+                battleCamera = Camera.main;
+            }
+            else
             {
-                var p = PixeliveBattleProtocol.IsoProject(c.x, c.y);
-                var go = new GameObject($"Cover_{c.x}_{c.y}");
-                go.transform.SetParent(arenaRoot.transform, false);
-                go.transform.position = new Vector3(p.x, p.y, 0f);
-                var sr = go.AddComponent<SpriteRenderer>();
-                sr.sprite = coverSprite;
-                sr.sortingOrder = Mathf.RoundToInt(-p.y * 100f);
+                var prefab = Resources.Load<GameObject>(SnowbellArenaLayout.ResourcePath);
+                if (prefab == null) throw new InvalidOperationException("Snowbell Arena prefab is missing.");
+                activeArena = Instantiate(prefab, ArenaOffset, Quaternion.identity).GetComponent<SnowbellArenaLayout>();
+                townCamera = Camera.main;
+                if (townCamera != null) townCamera.enabled = false;
+                battleCamera = new GameObject("Snowbell Arena Camera").AddComponent<Camera>();
+                var town = FindFirstObjectByType<PixeliveWorld>();
+                townUi = town != null ? town.GetComponent<UIDocument>()?.rootVisualElement : null;
+                if (townUi != null)
+                {
+                    townUiDisplay = townUi.style.display;
+                    townUi.style.display = DisplayStyle.None;
+                }
             }
 
-            Vector2[] flagCovers = { new Vector2(0f, 8f), new Vector2(0f, -8f) };
-            Sprite flagSprite = catalog != null ? catalog.PropTargetFlag : fallbackPowerupSprite;
-            foreach (var f in flagCovers)
-            {
-                var p = PixeliveBattleProtocol.IsoProject(f.x, f.y);
-                var go = new GameObject($"Crate_{f.y}");
-                go.transform.SetParent(arenaRoot.transform, false);
-                go.transform.position = new Vector3(p.x, p.y, 0f);
-                var sr = go.AddComponent<SpriteRenderer>();
-                sr.sprite = flagSprite;
-                sr.sortingOrder = Mathf.RoundToInt(-p.y * 100f);
-            }
+            if (battleCamera == null) throw new InvalidOperationException("Snowbell Arena needs a camera.");
+            activeArena.Frame(battleCamera);
+            arenaRoot = new GameObject("Battle actors and pickups");
+            arenaRoot.transform.SetParent(activeArena.transform, false);
         }
 
         private void DestroyArenaScene()
@@ -610,11 +613,19 @@ namespace Pixelive
             snowballVisuals.Clear();
             powerupVisuals.Clear();
             hitBursts.Clear();
-            if (arenaRoot != null)
+            if (arenaRoot != null) Destroy(arenaRoot);
+            arenaRoot = null;
+            if (activeArena != null && activeArena != sceneArena)
             {
-                Destroy(arenaRoot);
-                arenaRoot = null;
+                if (battleCamera != null)
+                {
+                    battleCamera.enabled = false;
+                    Destroy(battleCamera.gameObject);
+                }
+                Destroy(activeArena.gameObject);
             }
+            activeArena = null;
+            battleCamera = null;
         }
 
         private void SpawnHitBurst(float lx, float ly)
@@ -623,7 +634,7 @@ namespace Pixelive
             var pos = PixeliveBattleProtocol.IsoProject(lx, ly);
             var go = new GameObject("HitBurst");
             go.transform.SetParent(arenaRoot.transform, false);
-            go.transform.position = new Vector3(pos.x, pos.y + 0.25f, 0f);
+            go.transform.localPosition = new Vector3(pos.x, pos.y + 0.25f, 0f);
             var sr = go.AddComponent<SpriteRenderer>();
             sr.sortingOrder = 5000;
             sr.sprite = (catalog != null && catalog.SnowHitFrames != null && catalog.SnowHitFrames.Length > 0)
@@ -635,6 +646,7 @@ namespace Pixelive
         private void Update()
         {
             if (!inBattle) return;
+            activeArena.Frame(battleCamera);
             HandleInput();
             SyncVisuals();
             UpdateHud();
@@ -669,11 +681,12 @@ namespace Pixelive
             if (mouse != null && mouse.leftButton.wasPressedThisFrame && latest != null && latest.phase == PixeliveBattlePhases.Playing)
             {
                 var self = FindSelf();
-                if (self != null && self.alive && Camera.main != null)
+                if (self != null && self.alive && battleCamera != null)
                 {
                     var mp = mouse.position.ReadValue();
-                    var wp = Camera.main.ScreenToWorldPoint(new Vector3(mp.x, mp.y, -Camera.main.transform.position.z));
-                    var logicalTarget = PixeliveBattleProtocol.IsoUnproject(new Vector2(wp.x, wp.y));
+                    var wp = battleCamera.ScreenToWorldPoint(new Vector3(mp.x, mp.y, -battleCamera.transform.position.z));
+                    var local = activeArena.transform.InverseTransformPoint(wp);
+                    var logicalTarget = PixeliveBattleProtocol.IsoUnproject(local);
                     var dir = logicalTarget - new Vector2(self.x, self.y);
                     if (dir.sqrMagnitude > 0.01f) TryThrow(dir.normalized);
                 }
@@ -709,7 +722,7 @@ namespace Pixelive
                         actorVisuals[p.id] = av;
                     }
                     var pos = PixeliveBattleProtocol.IsoProject(p.x, p.y);
-                    av.Root.transform.position = new Vector3(pos.x, pos.y, 0f);
+                    av.Root.transform.localPosition = new Vector3(pos.x, pos.y, 0f);
                     av.Body.sortingOrder = Mathf.RoundToInt(-pos.y * 100f) + 10;
                     av.Shadow.sortingOrder = av.Body.sortingOrder - 1;
                     av.Shield.sortingOrder = av.Body.sortingOrder + 1;
@@ -729,11 +742,7 @@ namespace Pixelive
                     }
                     av.Body.color = p.invulnActive ? new Color(1f, 1f, 1f, 0.55f) : (Time.time < av.HitFlashUntil ? new Color(1f, 0.5f, 0.5f, 1f) : Color.white);
 
-                    if (p.id == battleRoom?.SessionId && Camera.main != null)
-                    {
-                        var targetCam = new Vector3(pos.x, pos.y, -10f);
-                        Camera.main.transform.position = Vector3.Lerp(Camera.main.transform.position, targetCam, Time.deltaTime * 8f);
-                    }
+
                 }
             }
             CleanupDict(actorVisuals, scratchIds, av => Destroy(av.Root));
@@ -757,7 +766,7 @@ namespace Pixelive
                         snowballVisuals[b.id] = sr;
                     }
                     var pos = PixeliveBattleProtocol.IsoProject(b.x, b.y);
-                    sr.transform.position = new Vector3(pos.x, pos.y + 0.35f, 0f);
+                    sr.transform.localPosition = new Vector3(pos.x, pos.y + 0.35f, 0f);
                     sr.sortingOrder = Mathf.RoundToInt(-pos.y * 100f) + 20;
                 }
             }
@@ -775,12 +784,12 @@ namespace Pixelive
                         var go = new GameObject($"PU_{pu.id}");
                         go.transform.SetParent(arenaRoot.transform, false);
                         sr = go.AddComponent<SpriteRenderer>();
-                        sr.sprite = fallbackPowerupSprite;
+                        sr.sprite = catalog != null && catalog.PropGifts != null ? catalog.PropGifts : fallbackPowerupSprite;
                         powerupVisuals[pu.id] = sr;
                     }
                     var pos = PixeliveBattleProtocol.IsoProject(pu.x, pu.y);
                     float bob = Mathf.Sin(Time.time * 4f) * 0.08f;
-                    sr.transform.position = new Vector3(pos.x, pos.y + 0.2f + bob, 0f);
+                    sr.transform.localPosition = new Vector3(pos.x, pos.y + 0.2f + bob, 0f);
                     sr.color = PixeliveBattleProtocol.PowerupTint(pu.kind);
                     sr.sortingOrder = Mathf.RoundToInt(-pos.y * 100f) + 5;
                 }
@@ -873,12 +882,12 @@ namespace Pixelive
                 leaderboardText.text = string.Join("\n", lines);
             }
 
-            // Center overlay for Waiting / Results
+            readyRematchBtn.style.display = fromPortal && latest.phase == PixeliveBattlePhases.Waiting ? DisplayStyle.None : DisplayStyle.Flex;
             if (latest.phase == PixeliveBattlePhases.Waiting)
             {
                 centerOverlay.style.display = DisplayStyle.Flex;
                 overlayTitle.text = "雪球竞技场 — 等待开始";
-                overlayBody.text = $"当前 {latest.playerCount}/{latest.maxPlayers} 人（至少 {latest.minPlayers} 人可开赛）。点击准备或按 [R] 立即准备。";
+                overlayBody.text = fromPortal ? $"等待队友入场 · {latest.playerCount}/{latest.maxPlayers}" : $"当前 {latest.playerCount}/{latest.maxPlayers} 人（至少 {latest.minPlayers} 人可开赛）。点击准备或按 [R] 立即准备。";
                 readyRematchBtn.text = (self != null && self.ready) ? "取消准备" : "准备";
             }
             else if (latest.phase == PixeliveBattlePhases.Results)

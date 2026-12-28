@@ -1,6 +1,6 @@
-import { Room, Server, type Client } from "@colyseus/core";
+import { matchMaker, Room, Server, type Client } from "@colyseus/core";
 import { WebSocketTransport } from "@colyseus/ws-transport";
-import { BattleRoom } from "./arena.js";
+import { BattleRoom, PortalBattleRoom } from "./arena.js";
 import {
   MAP_CONFIG,
   MAX_TOWN_CLIENTS,
@@ -47,7 +47,10 @@ class World extends Room {
   maxClients = MAX_TOWN_CLIENTS;
   private players = new Map<string, PlayerState>();
   private seats: (string | null)[] = createSeatTable(MAX_TOWN_CLIENTS);
-  private readySeats: [string | null, string | null] = [null, null];
+  private readySeats = createSeatTable(MAX_TOWN_CLIENTS);
+  private portalDeadline = 0;
+  private portalSeconds = 0;
+  private transferring = false;
   private stateVersion = 1;
   private readyCount = 0;
   private phase: WorldPhase = "plaza";
@@ -67,7 +70,7 @@ class World extends Room {
 
     this.onMessage("setReady", (client, payload: unknown) => {
       const p = this.players.get(client.sessionId);
-      if (!p || !isSetReadyPayload(payload)) return;
+      if (!p || this.transferring || !isSetReadyPayload(payload)) return;
 
       if (payload.ready) {
         if (!p.inReadyZone) {
@@ -254,6 +257,14 @@ class World extends Room {
     if (this.recomputeAggregate()) {
       changed = true;
     }
+    const seconds = Math.max(0, Math.ceil((this.portalDeadline - now) / 1000));
+    if (seconds !== this.portalSeconds) {
+      this.portalSeconds = seconds;
+      changed = true;
+    }
+    if (!this.transferring && this.portalDeadline && (seconds === 0 || this.readyCount === MAX_TOWN_CLIENTS)) {
+      void this.transferParty();
+    }
     if (changed) {
       this.stateVersion += 1;
     }
@@ -261,9 +272,41 @@ class World extends Room {
     this.broadcast("world", this.serializeWorld());
   }
 
+  private async transferParty() {
+    this.transferring = true;
+    const party = this.clients.filter(client => this.players.get(client.sessionId)?.ready);
+    try {
+      const room = await matchMaker.createRoom("portalBattle", { partySize: party.length });
+      const seats = await Promise.all(party.map(client => {
+        const player = this.players.get(client.sessionId);
+        if (!player?.ready) throw new Error("party changed");
+        const { name, roleId, actorKind } = player;
+        return matchMaker.reserveSeatFor(room, { name, roleId, actorKind }, { portal: true });
+      }));
+      if (!party.every(client => this.players.get(client.sessionId)?.ready)) throw new Error("party changed");
+      party.forEach((client, index) => client.send("portalSeat", JSON.stringify(seats[index])));
+    } catch (error) {
+      console.warn("Portal transfer cancelled", error);
+      for (const client of party) {
+        if (this.players.has(client.sessionId)) client.send("readyNotice", { message: "传送取消，请重新准备" });
+      }
+    } finally {
+      for (const player of this.players.values()) {
+        player.ready = false;
+        player.readySeatIndex = null;
+      }
+      this.readySeats.fill(null);
+      this.recomputeAggregate();
+      this.stateVersion++;
+      this.transferring = false;
+    }
+  }
+
   private recomputeAggregate(): boolean {
     const next = computeReadyState(this.readySeats);
     const changed = next.readyCount !== this.readyCount || next.phase !== this.phase;
+    if (next.readyCount < READY_REQUIRED) this.portalDeadline = 0;
+    else if (!this.portalDeadline) this.portalDeadline = Date.now() + 15000;
     this.readyCount = next.readyCount;
     this.phase = next.phase;
     return changed;
@@ -278,7 +321,8 @@ class World extends Room {
       townCount: this.players.size,
       readyCount: this.readyCount,
       readyRequired: READY_REQUIRED,
-      readySeats: [this.readySeats[0], this.readySeats[1]],
+      readySeats: this.readySeats,
+      portalSeconds: this.portalSeconds,
       features: { ...WORLD_FEATURES },
       map: MAP_CONFIG,
       readyZone: READY_ZONE,
@@ -291,6 +335,7 @@ class World extends Room {
 const server = new Server({ transport: new WebSocketTransport({ maxPayload: 4096 }) });
 server.define("world", World);
 server.define("battle", BattleRoom);
+server.define("portalBattle", PortalBattleRoom);
 const port = Number(process.env.PORT || 2567);
 const host = process.env.HOST || "127.0.0.1";
 await server.listen(port, host);

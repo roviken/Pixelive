@@ -1,4 +1,4 @@
-import type { ActorKind, Obstacle, RoleId, SeatIndex } from "./plaza.js";
+import type { ActorKind, Bounds, Obstacle, RoleId, SeatIndex, Vec2 } from "./plaza.js";
 import type { PowerupKind } from "./arena_config.js";
 
 export type BattlePhase = "waiting" | "countdown" | "playing" | "results";
@@ -64,6 +64,13 @@ export type BattleObservation = {
   snowballs: readonly PublicSnowball[];
   powerups: readonly PublicPowerup[];
   obstacles: readonly Obstacle[];
+  map: {
+    revision: string;
+    bounds: Bounds;
+    playerRadius: number;
+    spawnPoints: readonly Vec2[];
+    powerupAnchors: readonly Vec2[];
+  };
   leaderboard: readonly LeaderboardEntry[];
 };
 

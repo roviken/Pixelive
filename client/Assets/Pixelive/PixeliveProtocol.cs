@@ -160,6 +160,7 @@ namespace Pixelive
         public string[] readySeats;
         public int readyCount = -1;
         public int readyRequired;
+        public int portalSeconds;
         public WorldFeaturesSnapshot features;
         public MapSnapshot map;
         public ReadyZoneSnapshot readyZone;
@@ -240,7 +241,17 @@ namespace Pixelive
     public static class PixeliveProtocol
     {
         public const string RoomName = "world";
-        public const string DefaultEndpoint = "ws://127.0.0.1:2567";
+        public static string DefaultEndpoint
+        {
+            get
+            {
+#if UNITY_EDITOR || (DEVELOPMENT_BUILD && UNITY_STANDALONE)
+                if (ushort.TryParse(Environment.GetEnvironmentVariable("PIXELIVE_LOCAL_PORT"), out var port) && port != 0)
+                    return $"ws://127.0.0.1:{port}";
+#endif
+                return "ws://127.0.0.1:2567";
+            }
+        }
         public const string MsgMove = "move";
         public const string MsgSetReady = "setReady";
         public const string MsgWorld = "world";
@@ -691,34 +702,12 @@ namespace Pixelive
         }
     }
 
-    /// <summary>
-    /// Pure snapshot-to-UI mapper for 8-player town + independent 2-seat north gate readiness.
-    /// Strict rules:
-    /// - Top-left shows "小镇 {n}/8" (or "小镇 —/8" when unsynced; never estimates).
-    /// - Bottom-center shows strict 3-state seat copy independently of self ready/spectator status:
-    ///   unsynced -> "北门席位 —/2 · 状态同步中",
-    ///   0/2 -> "北门席位 0/2 · 等待入席",
-    ///   1/2 -> "北门席位 1/2 · 等待另一人",
-    ///   2/2 (readyCount >= readyRequired) -> "北门席位 2/2 已到齐".
-    /// - Whenever self.ready == true (EVEN AT readyCount == 2 / phase == "ready_complete"),
-    ///   player MUST remain allowed to actively click "取消准备" -> setReady { ready: false }.
-    /// </summary>
     public static class PixeliveReadyStateEvaluator
     {
         public static string FormatSeatCountStatus(int readyCount, int required)
         {
-            int safeRequired = required > 0 ? required : PixeliveProtocol.ReadyRequiredDefault;
-            if (readyCount < 0)
-            {
-                return $"北门席位 —/{safeRequired}";
-            }
-            if (readyCount >= safeRequired)
-            {
-                return $"北门席位 {readyCount}/{safeRequired} 已到齐";
-            }
-            return readyCount == 0
-                ? $"北门席位 0/{safeRequired} · 等待入席"
-                : $"北门席位 {readyCount}/{safeRequired} · 等待另一人";
+            string count = readyCount < 0 ? "—" : readyCount.ToString(CultureInfo.InvariantCulture);
+            return $"雪球竞技场 · {count}/{PixeliveProtocol.MaxPlayers}";
         }
 
         public static ReadyHudViewModel Evaluate(WorldSnapshot snapshot, string selfSessionId, string roomIdFallback, bool busy)
@@ -778,33 +767,26 @@ namespace Pixelive
                     readyCount: -1);
             }
 
-            int required = snapshot.readyRequired;
             int readyCount = snapshot.readyCount;
             int selfReadySeat = snapshot.ResolveReadySeatIndex(self);
             bool selfIsReady = self.ready;
-            bool seatsFull = readyCount >= required || snapshot.phase == PixelivePhases.ReadyComplete;
-            string seatSummary = FormatSeatCountStatus(readyCount, required);
+            bool seatsFull = readyCount >= maxTown;
+            string statusLine = $"雪球竞技场 · {readyCount}/{maxTown}";
+            if (readyCount >= snapshot.readyRequired)
+                statusLine += snapshot.portalSeconds > 0 ? $" · {snapshot.portalSeconds} 秒后传送" : " · 正在传送";
+            else if (selfIsReady) statusLine += " · 等待其他玩家";
+            else if (!self.inReadyZone) statusLine += " · 前往北门准备";
+            else statusLine += $" · 至少 {snapshot.readyRequired} 人开赛";
 
-            string selfBadge = selfIsReady
-                ? (selfReadySeat >= 0 ? $"你：已准备（席 {selfReadySeat + 1}）" : "你：已准备")
-                : (self.inReadyZone ? "你：未准备（准备区内）" : "你：未准备（旁观）");
-
-            string statusLine = (seatsFull && !selfIsReady)
-                ? $"{seatSummary} · 满席旁观（你未准备）"
-                : $"{seatSummary} · {selfBadge}";
-
-            // CRITICAL RULE (never regress):
-            // Whenever self.ready == true (INCLUDING readyCount == 2 / phase == "ready_complete"),
-            // player MUST be able to actively click "取消准备" to send setReady { ready: false }.
             if (selfIsReady)
             {
                 return new ReadyHudViewModel(
                     roomBarText: roomBar,
                     statusLineText: statusLine,
-                    readyButtonText: "取消准备",
+                    readyButtonText: "取消准备 [E]",
                     readyButtonEnabled: !busy,
                     targetReadyOnClick: false,
-                    showReadyComplete: seatsFull,
+                    showReadyComplete: readyCount >= snapshot.readyRequired,
                     isSyncing: false,
                     selfIsSeated: true,
                     selfReadySeatIndex: selfReadySeat,
@@ -812,7 +794,6 @@ namespace Pixelive
                     readyCount: readyCount);
             }
 
-            // Spectator when both north-gate seats are occupied.
             if (seatsFull)
             {
                 return new ReadyHudViewModel(
@@ -834,7 +815,7 @@ namespace Pixelive
                 return new ReadyHudViewModel(
                     roomBarText: roomBar,
                     statusLineText: statusLine,
-                    readyButtonText: "准备",
+                    readyButtonText: "准备 [E]",
                     readyButtonEnabled: !busy,
                     targetReadyOnClick: true,
                     showReadyComplete: false,

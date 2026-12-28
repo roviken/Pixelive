@@ -104,6 +104,7 @@ export type BattleSnapshot = {
   timeRemainingMs: number;
   config: {
     arenaSize: number;
+    mapRevision: string;
     maxHp: number;
     maxAmmo: number;
     ammoRegenMs: number;
@@ -191,6 +192,23 @@ export function snowballHitsObstacle(
       const dy = y - nearestY;
       if (dx * dx + dy * dy <= radius * radius) return true;
     }
+  }
+  return false;
+}
+
+function snowballPathHitsObstacle(
+  fromX: number,
+  fromY: number,
+  dx: number,
+  dy: number,
+  radius: number,
+  obstacles: readonly Obstacle[],
+): boolean {
+  // Sample from the release position so a delayed tick cannot skip a wall.
+  const segments = Math.max(1, Math.ceil(Math.hypot(dx, dy) / radius));
+  for (let sample = 0; sample <= segments; sample++) {
+    const t = sample / segments;
+    if (snowballHitsObstacle(fromX + dx * t, fromY + dy * t, radius, obstacles)) return true;
   }
   return false;
 }
@@ -446,6 +464,13 @@ export class BattleEngine {
       snowballs: snap.snowballs,
       powerups: snap.powerups,
       obstacles: this.config.obstacles,
+      map: {
+        revision: this.config.mapRevision,
+        bounds: this.config.bounds,
+        playerRadius: this.config.playerRadius,
+        spawnPoints: this.config.spawnPoints,
+        powerupAnchors: this.config.powerupAnchors,
+      },
       leaderboard: snap.leaderboard,
     };
   }
@@ -480,6 +505,7 @@ export class BattleEngine {
       timeRemainingMs,
       config: {
         arenaSize: this.config.arenaSize,
+        mapRevision: this.config.mapRevision,
         maxHp: this.config.maxHp,
         maxAmmo: this.config.maxAmmo,
         ammoRegenMs: this.config.ammoRegenMs,
@@ -719,6 +745,8 @@ export class BattleEngine {
     for (const [id, ball] of Array.from(this.snowballs.entries())) {
       const stepX = ball.vx * dtMs;
       const stepY = ball.vy * dtMs;
+      const fromX = ball.x;
+      const fromY = ball.y;
       ball.x += stepX;
       ball.y += stepY;
       ball.distanceTraveled += Math.hypot(stepX, stepY);
@@ -730,7 +758,7 @@ export class BattleEngine {
         ball.x > bounds.maxX + 0.5 ||
         ball.y < bounds.minY - 0.5 ||
         ball.y > bounds.maxY + 0.5 ||
-        snowballHitsObstacle(ball.x, ball.y, snowballRadius, this.config.obstacles)
+        snowballPathHitsObstacle(fromX, fromY, stepX, stepY, snowballRadius, this.config.obstacles)
       ) {
         this.snowballs.delete(id);
         this.stateVersion += 1;
@@ -879,11 +907,13 @@ export class BattleEngine {
 
 export class BattleRoom extends Room {
   maxClients = ARENA_CONFIG.maxPlayers;
-  private engine!: BattleEngine;
+  protected engine!: BattleEngine;
   private tickScheduler: TickSchedulerHandle | null = null;
 
+  protected get battleConfig(): BattleConfig { return ARENA_CONFIG; }
+
   onCreate() {
-    this.engine = new BattleEngine(this.roomId, ARENA_CONFIG);
+    this.engine = new BattleEngine(this.roomId, this.battleConfig);
 
     this.onMessage("move", (client, input: unknown) => {
       this.engine.setMove(client.sessionId, input, Date.now());
@@ -937,5 +967,46 @@ export class BattleRoom extends Room {
     this.tickScheduler?.stop();
     this.tickScheduler = null;
     console.log("battle dispose", this.roomId, "version", this.engine.getStateVersion());
+  }
+}
+
+/** Only server-reserved seats may enter a portal party. */
+export class PortalBattleRoom extends BattleRoom {
+  private assembling = true;
+
+  protected override get battleConfig(): BattleConfig {
+    return { ...ARENA_CONFIG, countdownMs: 3000 };
+  }
+
+  override async onCreate(options?: { partySize?: number }) {
+    const size = options?.partySize;
+    if (!size || !Number.isInteger(size) || size < ARENA_CONFIG.minPlayers || size > ARENA_CONFIG.maxPlayers) {
+      throw new Error("Invalid portal party");
+    }
+    this.maxClients = size;
+    await this.setPrivate(true);
+    super.onCreate();
+    this.clock.setInterval(() => {
+      if (!this.assembling && this.engine.getPhase() === "waiting") void this.disconnect();
+    }, 250);
+    this.clock.setTimeout(() => {
+      if (this.assembling) void this.disconnect();
+    }, 12000);
+  }
+
+  override onJoin(client: Client, options?: BattleJoinOptions) {
+    if (!this.assembling || !client.auth?.portal) throw new Error("Portal reservation required");
+    super.onJoin(client, options);
+    if (this.engine.getPlayerCount() === this.maxClients) {
+      this.assembling = false;
+      for (const member of this.clients) this.engine.setReady(member.sessionId, true);
+    }
+  }
+
+  override onLeave(client: Client) {
+    super.onLeave(client);
+    if (this.engine.getPlayerCount() < ARENA_CONFIG.minPlayers && this.engine.getPhase() === "waiting") {
+      void this.disconnect();
+    }
   }
 }

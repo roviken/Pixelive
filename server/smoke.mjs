@@ -452,6 +452,7 @@ async function connect(options, joinRoomId) {
   r.rawBytes = 0;
   r.maxBytes = 0;
   r.readyNotices = [];
+  r.onMessage("portalSeat", raw => { r.portalSeat = JSON.parse(raw); });
   r.actionAcks = [];
   r.landmarkEvents = [];
   r.onMessage("world", (json) => {
@@ -552,7 +553,7 @@ async function runIntegrationTests() {
   assert.equal(snap0.phase, "plaza");
   assert.equal(snap0.readyCount, 0);
   assert.equal(snap0.readyRequired, 2);
-  assert.deepEqual(snap0.readySeats, [null, null]);
+  assert.deepEqual(snap0.readySeats, Array(8).fill(null));
   assert.deepEqual(snap0.features, { snowballCombat: false, aiAgents: false });
   assert.equal(snap0.map.size, 32);
   assert.equal(snap0.map.obstacles.length, 8);
@@ -694,50 +695,17 @@ async function runIntegrationTests() {
   assert.equal(rooms[3].world.readyCount, 0);
   assert.equal(rooms[3].world.phase, "plaza");
 
-  // 7. Three-way concurrent setReady({ ready: true }) race for 2 ready seats
-  const trio = [rooms[0], rooms[1], rooms[2]];
-  for (const r of trio) r.readyNotices.length = 0;
-  trio[0].send("setReady", { ready: true });
-  trio[1].send("setReady", { ready: true });
-  trio[2].send("setReady", { ready: true });
-
-  await until(
-    () =>
-      rooms[3].world.readyCount === 2 &&
-      rooms[3].world.phase === "ready_complete" &&
-      trio.some((r) => r.readyNotices.some((n) => n.code === "READY_SEATS_FULL")),
-    "3-way concurrent ready race resolves strictly 2 seated + 1 READY_SEATS_FULL",
-  );
-
-  const seatedRooms = trio
-    .filter((r) => getPlayer(rooms[3], r.sessionId).readySeatIndex !== null)
-    .sort((a, b) => getPlayer(rooms[3], a.sessionId).readySeatIndex - getPlayer(rooms[3], b.sessionId).readySeatIndex);
-  const spectatorInZone = trio.find((r) => getPlayer(rooms[3], r.sessionId).readySeatIndex === null);
-  assert.equal(seatedRooms.length, 2, "strictly 2 players hold ready seats");
-  assert.ok(spectatorInZone, "3rd racer stays spectator");
-  assert.equal(getPlayer(rooms[3], seatedRooms[0].sessionId).readySeatIndex, 0);
-  assert.equal(getPlayer(rooms[3], seatedRooms[1].sessionId).readySeatIndex, 1);
-  assert.equal(getPlayer(rooms[3], spectatorInZone.sessionId).ready, false);
-  assert.equal(getPlayer(rooms[3], spectatorInZone.sessionId).readySeatIndex, null);
-  assert.ok(spectatorInZone.readyNotices.some((n) => n.code === "READY_SEATS_FULL"));
-
-  const readySeatPair = [seatedRooms[0].sessionId, seatedRooms[1].sessionId];
-  assert.deepEqual(rooms[3].world.readySeats, readySeatPair);
-
-  // 8. 6 spectators isolation: spectator actions (setReady false/true, zone enter/exit, leave/rejoin) NEVER alter 2/2!
-  const sixSpectators = [spectatorInZone, rooms[3], rooms[4], rooms[5], rooms[6], rooms[7]];
-  assert.equal(sixSpectators.length, 6);
-
-  // Spectator inside readyZone tries setReady(false) and setReady(true)
-  const vBeforeSpecNoop = rooms[3].world.stateVersion;
-  spectatorInZone.readyNotices.length = 0;
+  // All three players can join. Cancelling the third leaves the countdown running.
+  const trio = rooms.slice(0, 3);
+  for (const member of trio) member.send("setReady", { ready: true });
+  await until(() => rooms[3].world.readyCount === 3 && rooms[3].world.portalSeconds > 0, "three players queued");
+  const ordered = rooms[3].world.readySeats.filter(Boolean).map(id => trio.find(r => r.sessionId === id));
+  const seatedRooms = ordered.slice(0, 2);
+  const spectatorInZone = ordered[2];
   spectatorInZone.send("setReady", { ready: false });
-  spectatorInZone.send("setReady", { ready: true });
-  await until(() => spectatorInZone.readyNotices.some((n) => n.code === "READY_SEATS_FULL"), "spectator repeat rejected");
-  assert.equal(rooms[3].world.stateVersion, vBeforeSpecNoop, "spectator setReady noop/full must not bump stateVersion");
+  await until(() => rooms[3].world.readyCount === 2, "third player cancelled");
+  const readySeatPair = [...seatedRooms.map(r => r.sessionId), ...Array(6).fill(null)];
   assert.deepEqual(rooms[3].world.readySeats, readySeatPair);
-  assert.equal(rooms[3].world.readyCount, 2);
-  assert.equal(rooms[3].world.phase, "ready_complete");
 
   // Spectator walks out of readyZone and back in; another spectator (rooms[4]) walks in and out; rooms[7] disconnects & rejoins
   await driveToward(spectatorInZone, rooms[3], 6.0, 6.0, 0.35);
@@ -836,6 +804,33 @@ async function runIntegrationTests() {
   spectatorInZone.send("setReady", { ready: true });
   await until(() => rooms[3].world.readyCount === 2 && rooms[3].world.phase === "ready_complete", "waiting spectator explicitly claims freed seat");
   assert.equal(getPlayer(rooms[3], spectatorInZone.sessionId).readySeatIndex, 0);
+
+  // Only the queued clients receive single-use reservations. No battle ready action is sent.
+  const party = [spectatorInZone, seatedRooms[1]];
+  await until(() => party.every(member => member.portalSeat), "portal seats", 400);
+  assert.equal(rooms[3].portalSeat, undefined);
+  assert.equal(party[0].portalSeat.roomId, party[1].portalSeat.roomId);
+  const battles = [];
+  try {
+    for (const member of party) {
+      const battle = await new Client(endpoint).consumeSeatReservation(member.portalSeat);
+      battles.push(battle);
+      battle.onMessage("battle", raw => { battle.snapshot = JSON.parse(raw); });
+      battle.onMessage("battleEvent", () => {});
+    }
+    await until(() => battles.every(b => b.snapshot?.phase === "playing"), "portal auto-start");
+    assert.equal(battles[0].snapshot.config.countdownMs, 3000);
+    assert.equal(rooms[3].world.readyCount, 0);
+    for (const [i, member] of party.entries()) {
+      const before = getPlayer(rooms[3], member.sessionId);
+      const after = battles[0].snapshot.players.find(p => p.id === battles[i].sessionId);
+      assert.equal(after.name, before.name);
+      assert.equal(after.roleId, before.roleId);
+    }
+    console.log("PASS portal party, 3s automatic start, identity and spectator isolation");
+  } finally {
+    await Promise.allSettled(battles.map(b => b.leave()));
+  }
 
   // 10. Landmark interactions (NORTH_GATE_PRIORITY, north_gate, OUT_OF_RANGE, central_tree broadcast, COOLDOWN)
   const vBeforeInteract = rooms[3].world.stateVersion;

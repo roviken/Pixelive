@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import map from "./snowbell_arena.json" with { type: "json" };
 import type { Bounds, Obstacle, Vec2 } from "./plaza.js";
 
 export type PowerupKind = "ammo_pack" | "ice_shield" | "rapid_snow" | "medkit";
@@ -37,6 +40,7 @@ export type BattleConfig = {
     readonly koPoints: number;
     readonly powerupPoints: number;
   };
+  readonly mapRevision: string;
   readonly arenaSize: number;
   readonly bounds: Bounds;
   readonly playerRadius: number;
@@ -46,7 +50,10 @@ export type BattleConfig = {
   readonly maxBattleBytes: number;
 };
 
-const BOUND_HALF = 13.5;
+const mapSource = readFileSync(new URL("./snowbell_arena.json", import.meta.url), "utf8");
+// TypeScript reformats imported JSON when emitting it. Keep whitespace inside strings.
+const mapTokens = mapSource.replace(/"(?:\\.|[^"\\])*"|\s+/g, (token) => token.startsWith('"') ? token : "");
+const mapRevision = createHash("sha256").update(mapTokens).digest("hex");
 
 export const ARENA_CONFIG: BattleConfig = {
   minPlayers: 2,
@@ -88,38 +95,26 @@ export const ARENA_CONFIG: BattleConfig = {
     koPoints: 50,
     powerupPoints: 5,
   },
-  arenaSize: 28,
-  bounds: {
-    minX: -BOUND_HALF,
-    maxX: BOUND_HALF,
-    minY: -BOUND_HALF,
-    maxY: BOUND_HALF,
-  },
-  playerRadius: 0.35,
-  spawnPoints: [
-    { x: -10.5, y: -10.5 },
-    { x: 10.5, y: 10.5 },
-    { x: -10.5, y: 10.5 },
-    { x: 10.5, y: -10.5 },
-    { x: 0, y: -11.5 },
-    { x: 0, y: 11.5 },
-    { x: -11.5, y: 0 },
-    { x: 11.5, y: 0 },
-  ],
-  powerupAnchors: [
-    { x: 0, y: 0 },
-    { x: -5.5, y: 0 },
-    { x: 5.5, y: 0 },
-    { x: 0, y: -5.5 },
-    { x: 0, y: 5.5 },
-  ],
-  obstacles: [
-    { id: "cover_nw", kind: "circle", x: -5.5, y: 5.5, radius: 1.15 },
-    { id: "cover_ne", kind: "circle", x: 5.5, y: 5.5, radius: 1.15 },
-    { id: "cover_sw", kind: "circle", x: -5.5, y: -5.5, radius: 1.15 },
-    { id: "cover_se", kind: "circle", x: 5.5, y: -5.5, radius: 1.15 },
-    { id: "crate_n", kind: "aabb", minX: -1.1, maxX: 1.1, minY: 7.4, maxY: 8.6 },
-    { id: "crate_s", kind: "aabb", minX: -1.1, maxX: 1.1, minY: -8.6, maxY: -7.4 },
-  ],
+  mapRevision,
+  arenaSize: map.arenaSize,
+  bounds: map.bounds,
+  playerRadius: map.playerRadius,
+  spawnPoints: map.spawnPoints,
+  powerupAnchors: map.powerupAnchors,
+  obstacles: map.obstacles.map((obstacle): Obstacle => {
+    if (obstacle.kind === "circle" &&
+        typeof obstacle.x === "number" && typeof obstacle.y === "number" && typeof obstacle.radius === "number") {
+      return { id: obstacle.id, kind: "circle", x: obstacle.x, y: obstacle.y, radius: obstacle.radius };
+    }
+    if (obstacle.kind === "aabb" &&
+        typeof obstacle.minX === "number" && typeof obstacle.maxX === "number" &&
+        typeof obstacle.minY === "number" && typeof obstacle.maxY === "number") {
+      return {
+        id: obstacle.id, kind: "aabb",
+        minX: obstacle.minX, maxX: obstacle.maxX, minY: obstacle.minY, maxY: obstacle.maxY,
+      };
+    }
+    throw new Error(`Unsupported Snowbell obstacle: ${obstacle.id}`);
+  }),
   maxBattleBytes: 8192,
 };

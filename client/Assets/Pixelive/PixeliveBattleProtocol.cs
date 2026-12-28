@@ -28,6 +28,7 @@ namespace Pixelive
     public sealed class BattleConfigDto
     {
         public float arenaSize;
+        public string mapRevision;
         public int maxHp;
         public int maxAmmo;
         public int ammoRegenMs;

@@ -882,6 +882,16 @@ public sealed class PixeliveWorld : MonoBehaviour
                     HandleWorldSnapshot(json);
                 }
             });
+            joined.OnMessage<string>("portalSeat", json =>
+            {
+                if (!this || seq != connectionSeq || room != joined) return;
+                SafeSend(joined, PixeliveProtocol.MsgMove, "0,0");
+                previousMove = Vector2Int.zero;
+                PixeliveBattleClient.EnterPortal(json, message =>
+                {
+                    if (this && room == joined) ui.ShowToast(message, PixeliveUiController.WarnTint, 4f);
+                });
+            });
             joined.OnMessage<object>(PixeliveProtocol.MsgReadyNotice, payload =>
             {
                 if (this && seq == connectionSeq && room == joined)
@@ -985,7 +995,7 @@ public sealed class PixeliveWorld : MonoBehaviour
 
         if (string.Equals(notice.code, PixeliveNoticeCodes.ReadySeatsFull, StringComparison.OrdinalIgnoreCase))
         {
-            ui?.ShowToast("北门两席已满，当前为旁观状态", PixeliveUiController.WarnTint, 3.0f);
+            ui?.ShowToast("北门队伍已满", PixeliveUiController.WarnTint, 3.0f);
             audioManager?.PlayReadyCancel();
         }
         else if (string.Equals(notice.code, PixeliveNoticeCodes.NotInReadyZone, StringComparison.OrdinalIgnoreCase))
@@ -1297,7 +1307,7 @@ public sealed class PixeliveWorld : MonoBehaviour
             // spectators joining an already-2/2 room never hear a false completion chime).
             bool selfReadyNow = selfPlayer != null && selfPlayer.ready;
             string phaseNow = string.IsNullOrEmpty(snapshot.phase) ? PixelivePhases.Plaza : snapshot.phase;
-            if (!isFirstSnapshot)
+            if (!isFirstSnapshot && !PixeliveBattleClient.IsBattleActive)
             {
                 if (lastObservedPhase != PixelivePhases.ReadyComplete && phaseNow == PixelivePhases.ReadyComplete)
                 {
@@ -1441,6 +1451,8 @@ public sealed class PixeliveWorld : MonoBehaviour
             return;
         }
 
+        if (PixeliveBattleClient.IsBattleActive) return;
+
         // Graceful fallback if connected to legacy server that doesn't handle "interact"
         if (interactPending && Time.unscaledTime >= interactPendingUntil)
         {
@@ -1494,7 +1506,7 @@ public sealed class PixeliveWorld : MonoBehaviour
                 nicknameInputsScratch.Add(new PixeliveNicknameInput
                 {
                     PlayerId = view.Id,
-                    FullName = view.DisplayName,
+                    FullName = view.IsReadySeated ? $"[已准备] {view.DisplayName}" : view.DisplayName,
                     ActorKind = view.ActorKind,
                     RoleId = view.RoleId,
                     SeatIndex = view.SeatIndex,
@@ -1517,11 +1529,18 @@ public sealed class PixeliveWorld : MonoBehaviour
                 ui.ClosePopupsOnEscape();
                 openLandmarkCardId = null;
             }
-            else if (kb.eKey.wasPressedThisFrame && activeNearestLandmark != null)
+            else if (kb.eKey.wasPressedThisFrame && latestSnapshot?.players != null)
             {
-                audioManager?.NotifyUserGesture();
-                HandleLandmarkInteractRequested(activeNearestLandmark.Id);
+                var self = Array.Find(latestSnapshot.players, player => player.id == room.SessionId);
+                if (self != null && self.inReadyZone)
+                    HandleReadyToggleRequested(!self.ready);
+                else if (activeNearestLandmark != null)
+                {
+                    audioManager?.NotifyUserGesture();
+                    HandleLandmarkInteractRequested(activeNearestLandmark.Id);
+                }
             }
+
         }
 
         // Movement input (blocked during text input / IME / modal / unfocused)

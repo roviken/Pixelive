@@ -28,7 +28,7 @@ namespace Pixelive
     /// <summary>
     /// 8-player Pixelive P02 UI built on UI Toolkit matching #12 UI spec:
     /// - 1920x1080 proportional scaling (Expand) with 48px safe area inset.
-    /// - Independent dual counters: Top-left "小镇 {n}/8" and bottom-center "北门席位 {r}/2 已到齐" (unsynced "—").
+    /// - Independent dual counters: Top-left "小镇 {n}/8" and bottom-center "雪球竞技场 {r}/8" (unsynced "—").
     /// - 8-player overhead nickname avoidance (Self > Interaction > Distance > StableId), 3 rows + left/right leader lines + "+N" expandable list.
     /// - Top-right audio mute button with vector icon + text (zero emoji tofu) and WebGL first-gesture capture.
     /// - Landmark interaction prompt (nearest target, actual key [E], anti-double-click, auto-hide on leave) & dismissible card.
@@ -806,7 +806,7 @@ namespace Pixelive
             statusRow.style.paddingRight = 16f;
             ApplyPanelBorder(statusRow, NightBluePanel, CreamWhite, 2f, 10f);
 
-            statusLineLabel = new Label("北门席位 —/2 · 状态同步中");
+            statusLineLabel = new Label("雪球竞技场 —/8 · 状态同步中");
             statusLineLabel.style.fontSize = BodyFontSize;
             statusLineLabel.style.color = CreamWhite;
             statusLineLabel.style.unityTextAlign = TextAnchor.MiddleCenter;
@@ -1107,9 +1107,8 @@ namespace Pixelive
                     : (placed.Input.ActorKind == PixeliveActorKinds.Bot
                         ? BotTint
                         : (placed.Input.ActorKind == PixeliveActorKinds.Agent ? AgentTint : CreamWhite));
-                Color borderColor = placed.Input.IsSelf
-                    ? Gold
-                    : (placed.Input.IsReadySeated ? SuccessTint : new Color(255f / 255f, 240f / 255f, 203f / 255f, 0.35f));
+                Color borderColor = placed.Input.IsReadySeated ? SuccessTint
+                    : placed.Input.IsSelf ? Gold : new Color(255f / 255f, 240f / 255f, 203f / 255f, 0.35f);
 
                 lbl.style.color = textColor;
                 lbl.style.borderTopColor = borderColor;
@@ -1435,7 +1434,7 @@ namespace Pixelive
         public void ResetTownHudDisconnected()
         {
             roomBarLabel.text = "小镇 —/8 · 连接已中断";
-            statusLineLabel.text = "北门席位 —/2 · 连接已中断";
+            statusLineLabel.text = "雪球竞技场 —/8 · 连接已中断";
             statusLineLabel.style.color = ErrorTint;
             lastTargetReadyOnClick = false;
             readyButton.text = "连接已中断";
@@ -1626,6 +1625,7 @@ namespace Pixelive
             statusLineLabel.style.color = vm.ShowReadyComplete ? SuccessTint : (vm.IsSyncing ? WarnTint : CreamWhite);
 
             lastTargetReadyOnClick = vm.TargetReadyOnClick;
+            readyButton.style.display = vm.SelfIsSeated || vm.TargetReadyOnClick ? DisplayStyle.Flex : DisplayStyle.None;
             readyButton.text = vm.ReadyButtonText;
             readyButton.SetEnabled(vm.ReadyButtonEnabled && !isModalVisible);
             ApplyButtonStateColors(readyButton, primary: true, enabled: vm.ReadyButtonEnabled && !isModalVisible);

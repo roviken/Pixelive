@@ -5,6 +5,74 @@ import { ARENA_CONFIG } from "./dist/arena_config.js";
 import { BattleEngine, resolveArenaPosition, snowballHitsObstacle } from "./dist/arena.js";
 import { isValidBattleReadyPayload, parseThrowPayload } from "./dist/controller.js";
 
+function checkArenaMap() {
+  const { arenaSize, bounds, obstacles, spawnPoints, powerupAnchors } = ARENA_CONFIG;
+  assert.equal(arenaSize, 24);
+  assert.equal(powerupAnchors.length, 3);
+  const walkable = (x, y) => {
+    const p = resolveArenaPosition(x, y);
+    return Math.hypot(p.x - x, p.y - y) < 1e-6;
+  };
+  const cells = [{ x: 0, y: 0 }];
+  const visited = new Set(["0,0"]);
+  for (const { x, y } of cells) {
+    for (const [dx, dy] of [[0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5]]) {
+      const nx = x + dx;
+      const ny = y + dy;
+      const key = `${nx},${ny}`;
+      if (visited.has(key) || !walkable(nx, ny) || !walkable(x + dx / 2, y + dy / 2)) continue;
+      visited.add(key);
+      cells.push({ x: nx, y: ny });
+    }
+  }
+  assert.equal(new Set(spawnPoints.map(({ x, y }) => `${x},${y}`)).size, 8);
+  for (const { x, y } of [...spawnPoints, ...powerupAnchors]) {
+    assert.ok(walkable(x, y));
+    assert.ok(cells.some((cell) => Math.hypot(cell.x - x, cell.y - y) < 0.5));
+  }
+  for (let i = -10; i <= 10; i += 0.5) {
+    for (const [x, y] of [[i, 10], [i, -10], [10, i], [-10, i]]) {
+      assert.ok(visited.has(`${x},${y}`), "outer loop must remain continuous");
+    }
+  }
+  for (let x = bounds.minX; x <= bounds.maxX; x += 0.5) {
+    for (let y = bounds.minY; y <= bounds.maxY; y += 0.5) {
+      if (walkable(x, y)) assert.ok(visited.has(`${x},${y}`), "disconnected walkable cell");
+    }
+  }
+  const walls = obstacles.filter((o) => o.kind === "aabb");
+  assert.equal(walls.length, 4);
+  for (const wall of walls) {
+    assert.equal(walkable((wall.minX + wall.maxX) / 2, (wall.minY + wall.maxY) / 2), false);
+  }
+
+  const engine = new BattleEngine("arena-map", {
+    ...ARENA_CONFIG,
+    spawnPoints: [{ x: -7.8, y: -5.4 }, { x: 7.8, y: 5.4 }],
+  }, () => 0);
+  let now = 1000;
+  for (const id of ["runner", "target"]) engine.addPlayer(id, { name: id }, now);
+  for (const id of ["runner", "target"]) engine.setReady(id, true, now);
+  now += ARENA_CONFIG.countdownMs;
+  engine.step(50, now);
+  for (let frame = 0; frame < 60; frame++) {
+    now += 50;
+    engine.setMove("runner", "1,0", now);
+    engine.step(50, now);
+  }
+  assert.equal(engine.buildSnapshot(now).players.find((p) => p.id === "runner").x, -6.75);
+  assert.ok(engine.throwSnowball("runner", { dx: 1, dy: 0 }, now));
+  assert.equal(engine.buildSnapshot(now).snowballs.length, 1);
+  now += 250;
+  engine.step(250, now);
+  assert.equal(engine.buildSnapshot(now).snowballs.length, 0, "delayed tick must not skip the wall");
+  now += ARENA_CONFIG.powerupSpawnIntervalMs;
+  engine.step(50, now);
+  const [pickup] = engine.buildSnapshot(now).powerups;
+  assert.deepEqual({ x: pickup.x, y: pickup.y }, powerupAnchors[0]);
+  console.log("PASS Snowbell 24x24 (connected grid, ring, movement, delayed-shot cover, supply)");
+}
+
 function runUnitTests() {
   // 1. Unified controller payload validation
   assert.equal(parseThrowPayload(null), null);
@@ -24,9 +92,9 @@ function runUnitTests() {
   // 2. Arena config & obstacle collision
   assert.equal(ARENA_CONFIG.minPlayers, 2);
   assert.equal(ARENA_CONFIG.maxPlayers, 8);
-  const pushed = resolveArenaPosition(-5.5, 5.5, ARENA_CONFIG);
-  assert.ok(Math.hypot(pushed.x + 5.5, pushed.y - 5.5) >= 1.15 + ARENA_CONFIG.playerRadius - 1e-4);
-  assert.equal(snowballHitsObstacle(-5.5, 5.5, ARENA_CONFIG.snowballRadius, ARENA_CONFIG.obstacles), true);
+  const pushed = resolveArenaPosition(8.8, 8.8, ARENA_CONFIG);
+  assert.ok(Math.hypot(pushed.x - 8.8, pushed.y - 8.8) >= 0.55 + ARENA_CONFIG.playerRadius - 1e-4);
+  assert.equal(snowballHitsObstacle(8.8, 8.8, ARENA_CONFIG.snowballRadius, ARENA_CONFIG.obstacles), true);
   assert.equal(snowballHitsObstacle(0, 0, ARENA_CONFIG.snowballRadius, ARENA_CONFIG.obstacles), false);
 
   // 3. Full state machine: waiting -> countdown -> playing -> results -> rematch -> waiting
@@ -53,6 +121,9 @@ function runUnitTests() {
   assert.ok(obs);
   assert.equal(obs.players.length, 2);
   assert.equal(obs.obstacles.length, ARENA_CONFIG.obstacles.length);
+  assert.deepEqual(obs.map.bounds, ARENA_CONFIG.bounds);
+  assert.deepEqual(obs.map.spawnPoints, ARENA_CONFIG.spawnPoints);
+  assert.deepEqual(obs.map.powerupAnchors, ARENA_CONFIG.powerupAnchors);
 
   // 5. Move players into direct line of sight, expire respawn invuln
   now += ARENA_CONFIG.invulnAfterRespawnMs + 100;
@@ -182,6 +253,11 @@ async function runIntegrationTests() {
     assert.equal(latest[0]?.playerCount, 8);
     assert.equal(latest[0]?.phase, "waiting");
 
+    for (const snapshot of latest) {
+      assert.equal(snapshot.config.mapRevision, ARENA_CONFIG.mapRevision);
+      assert.deepEqual(snapshot.players.map(({ x, y }) => ({ x, y })), ARENA_CONFIG.spawnPoints);
+    }
+
     // Ready all 8 -> countdown
     for (const r of rooms) r.send("setReady", { ready: true });
     await delay(300);
@@ -209,5 +285,6 @@ async function runIntegrationTests() {
   }
 }
 
+checkArenaMap();
 runUnitTests();
 await runIntegrationTests();
