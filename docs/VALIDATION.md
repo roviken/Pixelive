@@ -25,3 +25,33 @@
 Chrome 无头测试启用 SwiftShader 支持，控制台报告 Hidden/CoreSRP/CoreCopy 和 Hidden/Universal/HDRDebugView 无适用子着色器。截图中地面、角色、遮挡和 UI 正常。后续需用硬件加速浏览器复核，并补 Windows 与 WebGL 混合会话。未测公网、弱网、移动浏览器、生产构建和编辑器 Play 模式。
 
 本地原始日志位于 client/Logs 的 Win64.log、WebGL.log、player.log、service.log、dual.log 和 post.log，不入库。下一阶段先复核以上兼容性，再开始圣诞小镇灰盒、出生点与权威碰撞。
+
+---
+
+# Phase 02 圣诞小镇本机复核记录
+
+2026-12-28，Windows，开发分支 `dev/phase-01`，当前提交 `fe92b96`。以下仅记录本次实际执行的服务端构建、自动化测试、资产核对与 8 人持续广播基准结果；未重跑 Unity 构建或真实浏览器/原生 8 客户端实机验证。
+
+## 1. 服务端构建与自动化测试（实测）
+
+| 项目 | 结果与证据 |
+|---|---|
+| `npm.cmd run build` (`tsc`) | 通过（exit code 0）。 |
+| `smoke.mjs` 单元测试 | 通过（8 人出生点、席位分配、`readySeats` 双席隔离、碰撞、走廊、地标交互、雪球动作存根）。 |
+| `tick_regression.mjs` 回归 | 通过（`legacy=16.00Hz`, `deadline-15.625ms=20.00Hz`, `stall-reanchor`, `stop-cancel`, `speed+lease`）。 |
+| `smoke.mjs` 8 人集成测试 | 通过（房间 `ROOhPl0WL`，`maxWorldBytes=3160`，`finalVersion=389`）。 |
+| 中文昵称集成测试 | 通过（`crossSession=[圣诞小明->圣诞小明, 雪宝Player_1->雪宝Player_1, 一二三四五六七八九十甲乙丙丁->一二三四五六七八九十甲乙, <>?????->Guest-XE6-]`；全 12 字中文 8 人包长 `3402–3406 B`，距 `4096 B` 余量 `690 B`）。 |
+| `bench_8p_60s.mjs`（本次 `DURATION_MS=10000`） | 通过（房间 `t_k0y655c`，静止 8 人 201 帧/`19.92 Hz`/avg `49.97 ms`/max `65.18 ms`/`3123 B`；并发移动 8 人 203 帧/`19.88 Hz`/avg `49.99 ms`/max `64.69 ms`/`3138–3164 B`；`mismatches=0`, `monotonicViolations=0`, `errors=0`, `disconnects=0`, `lt25=0`, `gt150=0`）。 |
+
+## 2. 资产与 Git LFS 核对（实测）
+
+- `client/Assets/Pixelive/Art/` 共 **58** 张 PNG（[ASSETS.md](../ASSETS.md) 登记 47 张 `pixelive_p02_runtime_47` + 11 张 `pixelive_p02_weather_lighting_v1`），全部一致。
+- `client/Assets/Pixelive/Resources/Audio/` 共 **10** 个原创 WAV（`pixelive_p02_audio_v1`），全部一致。
+- `client/Assets/Pixelive/Resources/Fonts/` 含 `NotoSansSC-Regular.otf` 及 `OFL.txt`（SIL OFL 1.1）。
+- `git lfs ls-files` 共追踪 **69** 个对象（58 PNG + 10 WAV + 1 OTF），全部匹配。
+
+## 3. 未测与待收口项
+
+- **待实机验证**：`fe92b96` 的 Win64 / WebGL 重新构建、`8` 个真实客户端（Win64 + 硬件加速浏览器 WebGL 混合）同房演示验收及截图证据（Issue `#3`、`#15`）。
+- **待流程收口**：`master` 仍停留在 `ebf9f9b`，尚未创建/合入 Phase 02 PR，代码复审（Issue `#6`、`#16`）尚未留档，16 个 GitHub Issue（`#1–#16`）仍处于 `OPEN`。
+- **完整 60s 压测**：本次基准测试使用 `DURATION_MS=10000` 快验，正式发版前可补跑完整 60s。
