@@ -222,6 +222,7 @@ export class BattleEngine {
   private powerups = new Map<string, PowerupInternal>();
   private phase: BattlePhase = "waiting";
   private phaseEndsAt = 0;
+  private finalStandings: LeaderboardEntry[] | null = null;
   private nextPowerupAt = 0;
   private stateVersion = 1;
   private seq = 1;
@@ -491,7 +492,7 @@ export class BattleEngine {
       x: roundCoord(pu.x),
       y: roundCoord(pu.y),
     }));
-    const leaderboard = this.buildLeaderboard();
+    const leaderboard = this.finalStandings ?? this.buildLeaderboard();
     const timeRemainingMs = this.phaseEndsAt > 0 ? Math.max(0, Math.round(this.phaseEndsAt - now)) : 0;
 
     return {
@@ -571,17 +572,18 @@ export class BattleEngine {
     this.phase = "results";
     this.phaseEndsAt = now + this.config.resultsDurationMs;
     this.snowballs.clear();
-    const lb = this.buildLeaderboard();
+    this.finalStandings = this.buildLeaderboard();
     this.stateVersion += 1;
     this.pendingEvents.push({
       type: "matchEnd",
       at: now,
       reason,
-      winnerId: lb[0]?.id ?? null,
+      winnerId: this.finalStandings[0]?.id ?? null,
     });
   }
 
   private resetToWaiting(now: number): void {
+    this.finalStandings = null;
     this.phase = "waiting";
     this.phaseEndsAt = 0;
     this.snowballs.clear();

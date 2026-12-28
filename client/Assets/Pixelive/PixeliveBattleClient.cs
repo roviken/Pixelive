@@ -73,6 +73,8 @@ namespace Pixelive
         private Label buffLabel;
         private Label toastLabel;
         private Label leaderboardText;
+        private VisualElement standings;
+        private VisualElement lbPanel;
 
         private VisualElement centerOverlay;
         private Label overlayTitle;
@@ -83,6 +85,7 @@ namespace Pixelive
 
         private bool inBattle;
         private bool connecting;
+        private bool sawResultsPhase;
         private Room<NoState> battleRoom;
         private BattleSnapshotDto latest;
         private string statusToast;
@@ -276,7 +279,7 @@ namespace Pixelive
             hudReturnBtn.style.color = (Color)new Color32(255, 240, 203, 255);
             battleHudRoot.Add(hudReturnBtn);
 
-            var lbPanel = new VisualElement();
+            lbPanel = new VisualElement();
             lbPanel.style.position = Position.Absolute;
             lbPanel.style.top = 84f;
             lbPanel.style.right = 32f;
@@ -353,6 +356,7 @@ namespace Pixelive
 
             var btnRow = new VisualElement();
             btnRow.style.flexDirection = FlexDirection.Row;
+            btnRow.style.justifyContent = Justify.Center;
             readyRematchBtn = new Button(OnReadyOrRematchClicked) { text = "准备" };
             ApplyFont(readyRematchBtn);
             readyRematchBtn.style.fontSize = 24f;
@@ -378,6 +382,9 @@ namespace Pixelive
             btnRow.Add(returnTownBtn);
             centerOverlay.Add(overlayTitle);
             centerOverlay.Add(overlayBody);
+            standings = new VisualElement();
+            standings.style.marginBottom = 20f;
+            centerOverlay.Add(standings);
             centerOverlay.Add(btnRow);
         }
 
@@ -461,6 +468,7 @@ namespace Pixelive
             }
             inBattle = false;
             connecting = false;
+            sawResultsPhase = false;
             latest = null;
             DestroyArenaScene();
 
@@ -501,6 +509,11 @@ namespace Pixelive
                     return;
                 }
                 latest = snapshot;
+                if (sawResultsPhase && snapshot.phase != PixeliveBattlePhases.Results)
+                {
+                    LeaveBattleInternal(restoreTown: true);
+                    return;
+                }
             }
             catch (Exception ex)
             {
@@ -551,8 +564,6 @@ namespace Pixelive
             if (battleRoom == null || latest == null) return;
             if (latest.phase == PixeliveBattlePhases.Results)
             {
-                _ = battleRoom.Send("rematch", new Dictionary<string, object>());
-                ShowToast("已请求再次匹配，等待其他玩家");
                 return;
             }
             var self = FindSelf();
@@ -609,6 +620,7 @@ namespace Pixelive
 
         private void DestroyArenaScene()
         {
+            standings?.Clear();
             actorVisuals.Clear();
             snowballVisuals.Clear();
             powerupVisuals.Clear();
@@ -852,6 +864,54 @@ namespace Pixelive
             }
         }
 
+        private void AddStandingRow(bool highlight, bool header, params string[] columns)
+        {
+            var row = new VisualElement();
+            row.style.flexDirection = FlexDirection.Row;
+            row.style.height = header ? 36f : 44f;
+            row.style.backgroundColor = highlight ? (Color)new Color32(45, 85, 111, 255)
+                : (Color)new Color32(27, 46, 72, 255);
+            row.style.marginBottom = 2f;
+            var color = highlight ? new Color32(255, 214, 127, 255)
+                : header ? new Color32(165, 200, 228, 255) : new Color32(235, 245, 255, 255);
+            for (int i = 0; i < columns.Length; i++)
+            {
+                var label = MakeHudLabel(columns[i], header ? 17f : 20f, color);
+                label.enableRichText = false;
+                label.style.width = i == 1 ? 324f : 84f;
+                label.style.unityTextAlign = i == 1 ? TextAnchor.MiddleLeft : TextAnchor.MiddleCenter;
+                label.style.overflow = Overflow.Hidden;
+                row.Add(label);
+            }
+            standings.Add(row);
+        }
+
+        private void ShowFinalStandings()
+        {
+            // The server freezes this order at match end, including its tie-breaks.
+            if (standings.childCount != 0 || latest.leaderboard == null || battleRoom == null) return;
+            var mine = Array.Find(latest.leaderboard, entry => entry.id == battleRoom.SessionId);
+            if (mine == null)
+            {
+                overlayTitle.text = "比赛结束";
+                overlayBody.text = "本局战绩";
+            }
+            else
+            {
+                bool won = mine.rank == 1;
+                overlayTitle.text = won ? "胜利" : "失败";
+                overlayTitle.style.color = won ? (Color)new Color32(255, 206, 104, 255) : (Color)new Color32(255, 154, 149, 255);
+                overlayBody.text = $"第 {mine.rank} 名 / 共 {latest.leaderboard.Length} 人    {mine.score} 分    命中 {mine.hits}    击倒 {mine.kos}    阵亡 {mine.deaths}";
+            }
+            AddStandingRow(false, true, "排名", "玩家", "积分", "命中", "击倒", "阵亡");
+            foreach (var entry in latest.leaderboard)
+            {
+                bool local = entry.id == battleRoom.SessionId;
+                AddStandingRow(local, false, entry.rank.ToString(), local ? $"[我] {entry.name}" : entry.name,
+                    entry.score.ToString(), entry.hits.ToString(), entry.kos.ToString(), entry.deaths.ToString());
+            }
+        }
+
         private void UpdateHud()
         {
             if (latest == null) return;
@@ -871,8 +931,12 @@ namespace Pixelive
                 buffLabel.text = string.IsNullOrEmpty(buffs) ? "WASD 移动 / 左键或空格 投掷" : $"增益: {buffs}";
             }
 
-            // Leaderboard
-            if (latest.leaderboard != null && latest.leaderboard.Length > 0)
+            bool results = latest.phase == PixeliveBattlePhases.Results;
+            lbPanel.style.display = results ? DisplayStyle.None : DisplayStyle.Flex;
+            if (!results && standings.childCount > 0) standings.Clear();
+            centerOverlay.style.width = results ? 808f : 560f;
+            centerOverlay.style.top = results ? 155f : 240f;
+            if (!results && latest.leaderboard != null && latest.leaderboard.Length > 0)
             {
                 var lines = new List<string>(latest.leaderboard.Length);
                 foreach (var e in latest.leaderboard)
@@ -882,24 +946,35 @@ namespace Pixelive
                 leaderboardText.text = string.Join("\n", lines);
             }
 
-            readyRematchBtn.style.display = fromPortal && latest.phase == PixeliveBattlePhases.Waiting ? DisplayStyle.None : DisplayStyle.Flex;
+            bool hideActionBtn = results || (fromPortal && latest.phase == PixeliveBattlePhases.Waiting);
+            readyRematchBtn.style.display = hideActionBtn ? DisplayStyle.None : DisplayStyle.Flex;
+            returnTownBtn.style.marginLeft = hideActionBtn ? 0f : 16f;
             if (latest.phase == PixeliveBattlePhases.Waiting)
             {
                 centerOverlay.style.display = DisplayStyle.Flex;
+                overlayTitle.style.color = (Color)new Color32(255, 202, 97, 255);
                 overlayTitle.text = "雪球竞技场 — 等待开始";
                 overlayBody.text = fromPortal ? $"等待队友入场 · {latest.playerCount}/{latest.maxPlayers}" : $"当前 {latest.playerCount}/{latest.maxPlayers} 人（至少 {latest.minPlayers} 人可开赛）。点击准备或按 [R] 立即准备。";
                 readyRematchBtn.text = (self != null && self.ready) ? "取消准备" : "准备";
+                returnTownBtn.text = sceneArena == null ? "返回小镇" : "退出房间";
             }
             else if (latest.phase == PixeliveBattlePhases.Results)
             {
+                sawResultsPhase = true;
+                if (latest.timeRemainingMs <= 0)
+                {
+                    LeaveBattleInternal(restoreTown: true);
+                    return;
+                }
+                int remainingSec = Mathf.CeilToInt(Mathf.Max(0, latest.timeRemainingMs) / 1000f);
                 centerOverlay.style.display = DisplayStyle.Flex;
-                overlayTitle.text = "比赛结算";
-                overlayBody.text = leaderboardText.text + "\n\n点击「再次匹配」开始下一局，或返回圣诞小镇。";
-                readyRematchBtn.text = (self != null && self.rematch) ? "等待他人确认" : "再次匹配";
+                ShowFinalStandings();
+                returnTownBtn.text = sceneArena == null ? $"返回小镇 ({remainingSec}s)" : $"退出房间 ({remainingSec}s)";
             }
             else
             {
                 centerOverlay.style.display = DisplayStyle.None;
+                returnTownBtn.text = sceneArena == null ? "返回小镇" : "退出房间";
             }
         }
 

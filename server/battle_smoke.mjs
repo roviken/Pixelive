@@ -223,6 +223,21 @@ function runUnitTests() {
   rematchEngine.requestRematch("y", rt);
   assert.equal(rematchEngine.getPhase(), "countdown");
 
+  const finalEngine = new BattleEngine("final-standings");
+  for (const id of ["first", "second"]) finalEngine.addPlayer(id, { name: id }, 1000);
+  for (const id of ["first", "second"]) finalEngine.setReady(id, true, 1000);
+  const start = 1000 + ARENA_CONFIG.countdownMs;
+  const end = start + ARENA_CONFIG.matchDurationMs;
+  finalEngine.step(50, start);
+  finalEngine.step(50, end);
+  const standings = finalEngine.buildSnapshot(end).leaderboard;
+  const outcome = finalEngine.drainEvents().find(event => event.type === "matchEnd");
+  assert.equal(standings[0].id, outcome.winnerId);
+  finalEngine.removePlayer(outcome.winnerId, end + 1);
+  assert.deepEqual(finalEngine.buildSnapshot(end + 2).leaderboard, standings);
+  finalEngine.step(50, end + ARENA_CONFIG.resultsDurationMs);
+  assert.equal(finalEngine.buildSnapshot(end + ARENA_CONFIG.resultsDurationMs).leaderboard.length, 1);
+
   console.log("PASS battle unit tests (config, controller, collision, hit/KO/respawn, disconnect, rematch)");
 }
 
