@@ -127,7 +127,8 @@ namespace Pixelive
         public void Solve(
             IReadOnlyList<PixeliveNicknameInput> inputs,
             IReadOnlyList<Rect> hudExclusionRects,
-            Rect safeBounds)
+            Rect safeBounds,
+            Func<int, bool> hasGlyph = null)
         {
             Placed.Clear();
             OverflowClusters.Clear();
@@ -175,7 +176,7 @@ namespace Pixelive
                 string prefix = PixeliveActorKinds.BadgePrefix(item.ActorKind);
                 string baseName = item.FullName ?? string.Empty;
                 int effectiveMaxGraphemes = item.IsExpandedByUser ? int.MaxValue : maxGraphemes;
-                var formatted = GetOrFormatNickname(prefix, baseName, effectiveMaxGraphemes);
+                var formatted = GetOrFormatNickname(prefix, baseName, effectiveMaxGraphemes, hasGlyph);
                 string displayText = formatted.DisplayText;
                 bool truncated = formatted.IsTruncated;
 
@@ -472,7 +473,7 @@ namespace Pixelive
             nearest.Members.Add(item);
         }
 
-        private TruncateCacheValue GetOrFormatNickname(string prefix, string baseName, int maxGraphemes)
+        private TruncateCacheValue GetOrFormatNickname(string prefix, string baseName, int maxGraphemes, Func<int, bool> hasGlyph)
         {
             var key = new TruncateCacheKey(prefix, baseName, maxGraphemes);
             if (truncateCache.TryGetValue(key, out var cached))
@@ -485,6 +486,10 @@ namespace Pixelive
             string shownName = isExpanded
                 ? baseName
                 : PixeliveNicknameValidator.TruncateByGraphemes(baseName, maxGraphemes, out truncated);
+            if (hasGlyph != null)
+            {
+                shownName = PixeliveNicknameValidator.SanitizeForFontDisplay(shownName, hasGlyph, out _);
+            }
             string displayText = string.IsNullOrEmpty(prefix) ? shownName : prefix + shownName;
             var value = new TruncateCacheValue(displayText, truncated, EstimateLabelWidth(displayText, isExpanded));
 

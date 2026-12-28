@@ -67,6 +67,7 @@ namespace Pixelive
         private readonly Font cjkFont;
         private readonly FontDefinition cjkFontDef;
         private readonly bool hasCjkFont;
+        private readonly Func<int, bool> fontGlyphChecker;
 
         private VisualElement root;
         private VisualElement worldUiLayer;
@@ -198,6 +199,7 @@ namespace Pixelive
             {
                 Debug.LogWarning("[Pixelive P02] Resources/Fonts/NotoSansSC-Regular not found; falling back to default theme font.");
             }
+            fontGlyphChecker = HasRenderableGlyph;
 
             panelSettings = ScriptableObject.CreateInstance<PanelSettings>();
             panelSettings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("PixeliveTheme");
@@ -259,14 +261,17 @@ namespace Pixelive
             BuildTownHud();
             BuildGlobalSoundButton();
 
-            // 4. L-03: World popover overlay placed ABOVE safeFrame HUD (never clipped/obscured by HUD) and BELOW disconnect modal.
+            // 4. L-03 / P2-POPOVER-Z: World popover overlay placed strictly ABOVE worldUiLayer & safeFrame HUD
+            // and strictly BELOW modalBackdrop (disconnect/error modal).
             worldPopoverLayer = CreateFullLayer(PickingMode.Ignore);
+            worldPopoverLayer.style.opacity = 1f;
             ApplyFont(worldPopoverLayer);
             BuildOverflowPopover();
             root.Add(worldPopoverLayer);
 
             // 5. Full-viewport disconnect modal backdrop directly on root blocking all underlying input
             BuildDisconnectModal();
+            EnsureOverflowPopoverZOrder();
 
             AttachImeTracking();
             this.stateMachine.StateChanged += HandleStateChanged;
@@ -835,8 +840,11 @@ namespace Pixelive
             overflowPopover.style.paddingTop = 12f;
             overflowPopover.style.paddingBottom = 12f;
             overflowPopover.style.display = DisplayStyle.None;
+            overflowPopover.style.opacity = 1f;
             overflowPopover.pickingMode = PickingMode.Position;
-            ApplyPanelBorder(overflowPopover, NightBluePanel, Gold, 2f, 10f);
+            // P2-POPOVER-Z: Use strictly opaque NightBlue (alpha = 1) so underlying bright labels/snow
+            // never bleed through in Linear color space (alpha 238/255 transmits ~29% sRGB brightness).
+            ApplyPanelBorder(overflowPopover, NightBlue, Gold, 2f, 10f);
 
             var headerRow = new VisualElement();
             headerRow.style.flexDirection = FlexDirection.Row;
@@ -928,7 +936,7 @@ namespace Pixelive
         public void ShowToast(string message, Color? accent = null, float durationSeconds = 3.0f)
         {
             if (toastBanner == null || string.IsNullOrEmpty(message)) return;
-            toastLabel.text = message;
+            toastLabel.text = PixeliveNicknameValidator.SanitizeForFontDisplay(message, fontGlyphChecker, out _);
             toastLabel.style.color = accent ?? CreamWhite;
             toastBanner.style.display = DisplayStyle.Flex;
             toastHideAt = Time.unscaledTime + Mathf.Max(0.8f, durationSeconds);
@@ -1065,19 +1073,9 @@ namespace Pixelive
             AddExclusionIfVisible(landmarkCard);
             AddExclusionIfVisible(toastBanner);
 
-            Rect panelRect = worldUiLayer.worldBound;
-            if (panelRect.width <= 1f || panelRect.height <= 1f)
-            {
-                panelRect = new Rect(0f, 0f, RefWidth, RefHeight);
-            }
-            float margin = Mathf.Min(SafeInset, panelRect.width * 0.08f, panelRect.height * 0.08f);
-            Rect safeBounds = new Rect(
-                panelRect.xMin + margin,
-                panelRect.yMin + margin,
-                Mathf.Max(64f, panelRect.width - margin * 2f),
-                Mathf.Max(64f, panelRect.height - margin * 2f));
+            Rect safeBounds = ComputeWorldUiSafeBounds();
 
-            nicknameSolver.Solve(nicknameInputsBuffer, hudExclusionScratch, safeBounds);
+            nicknameSolver.Solve(nicknameInputsBuffer, hudExclusionScratch, safeBounds, fontGlyphChecker);
 
             // 1. Place visible labels
             activeNicknameIds.Clear();
@@ -1138,7 +1136,7 @@ namespace Pixelive
                 leaderLines[i].style.display = DisplayStyle.None;
             }
 
-            // Prune stale labels
+            // Prune stale labels and clear departed/inactive expanded hover state (L-01)
             staleNicknameIds.Clear();
             foreach (var id in nicknameLabels.Keys)
             {
@@ -1147,9 +1145,11 @@ namespace Pixelive
             for (int i = 0; i < staleNicknameIds.Count; i++)
             {
                 string id = staleNicknameIds[i];
+                if (expandedNicknamePlayerId == id) expandedNicknamePlayerId = null;
                 nicknameLabels[id].RemoveFromHierarchy();
                 nicknameLabels.Remove(id);
             }
+            expandedNicknamePlayerId = PruneStaleExpandedId(expandedNicknamePlayerId, activeNicknameIds);
 
             // 2. Render "+N" overflow cluster badges
             PixeliveOverflowCluster activeOpenCluster = null;
@@ -1289,11 +1289,12 @@ namespace Pixelive
                         else
                         {
                             openOverflowClusterKey = cluster.ClusterKey;
-                            Rect panelRect = worldUiLayer.worldBound;
-                            RefreshOverflowPopover(cluster, new Rect(SafeInset, SafeInset, Mathf.Max(200f, panelRect.width - SafeInset * 2f), Mathf.Max(200f, panelRect.height - SafeInset * 2f)));
+                            RefreshOverflowPopover(cluster, ComputeWorldUiSafeBounds());
                         }
                     }
                 });
+                btn.pickingMode = PickingMode.Position;
+                btn.focusable = true;
                 btn.style.position = Position.Absolute;
                 btn.style.fontSize = 18f;
                 btn.style.unityFontStyleAndWeight = FontStyle.Bold;
@@ -1333,8 +1334,11 @@ namespace Pixelive
                     });
 
                     string prefix = PixeliveActorKinds.BadgePrefix(m.ActorKind);
+                    string displayName = PixeliveNicknameValidator.SanitizeForFontDisplay(m.FullName, fontGlyphChecker, out bool hadRareFallback);
+                    string rareTag = hadRareFallback ? " · 含生僻字" : string.Empty;
                     string seatInfo = m.IsReadySeated ? " · 北门已准备" : string.Empty;
-                    var row = new Label($"{prefix}{m.FullName}（{PixeliveRoles.DisplayName(m.RoleId)}{seatInfo}）");
+                    var row = new Label($"{prefix}{displayName}（{PixeliveRoles.DisplayName(m.RoleId)}{seatInfo}{rareTag}）");
+                    row.tooltip = m.FullName ?? string.Empty;
                     row.style.fontSize = 19f;
                     row.style.color = m.IsReadySeated ? SuccessTint : CreamWhite;
                     row.style.marginTop = 3f;
@@ -1352,6 +1356,36 @@ namespace Pixelive
             overflowPopover.style.left = left;
             overflowPopover.style.top = top;
             overflowPopover.style.display = DisplayStyle.Flex;
+            EnsureOverflowPopoverZOrder();
+        }
+
+        /// <summary>
+        /// Validates the strict z-order contract (P2-POPOVER-Z):
+        /// worldUiLayer (labels/badges) &lt; safeFrame (HUD) &lt; worldPopoverLayer &lt; modalBackdrop.
+        /// </summary>
+        public static bool IsPopoverLayerOrderValid(int worldUiIndex, int safeFrameIndex, int popoverLayerIndex, int modalBackdropIndex)
+        {
+            return worldUiIndex >= 0
+                && safeFrameIndex > worldUiIndex
+                && popoverLayerIndex > safeFrameIndex
+                && modalBackdropIndex > popoverLayerIndex;
+        }
+
+        private void EnsureOverflowPopoverZOrder()
+        {
+            if (root == null || worldPopoverLayer == null || modalBackdrop == null) return;
+            int worldUiIdx = worldUiLayer != null ? root.IndexOf(worldUiLayer) : 0;
+            int safeIdx = safeFrame != null ? root.IndexOf(safeFrame) : worldUiIdx + 1;
+            int popIdx = root.IndexOf(worldPopoverLayer);
+            int modalIdx = root.IndexOf(modalBackdrop);
+            if (!IsPopoverLayerOrderValid(worldUiIdx, safeIdx, popIdx, modalIdx))
+            {
+                worldPopoverLayer.PlaceBehind(modalBackdrop);
+            }
+            if (overflowPopover != null && overflowPopover.parent == worldPopoverLayer)
+            {
+                overflowPopover.BringToFront();
+            }
         }
 
         private bool HasOverflowPopoverChanged(PixeliveOverflowCluster cluster)
@@ -1490,14 +1524,75 @@ namespace Pixelive
 
             if (!string.IsNullOrEmpty(check.WarningMessage))
             {
-                nicknameHintLabel.text = check.WarningMessage;
+                nicknameHintLabel.text = PixeliveNicknameValidator.SanitizeForFontDisplay(check.WarningMessage, fontGlyphChecker, out _);
                 nicknameHintLabel.style.color = WarnTint;
             }
             else
             {
-                nicknameHintLabel.text = "昵称可用";
-                nicknameHintLabel.style.color = SuccessTint;
+                PixeliveNicknameValidator.SanitizeForFontDisplay(check.Trimmed, fontGlyphChecker, out bool hadRareFallback);
+                if (hadRareFallback)
+                {
+                    nicknameHintLabel.text = "昵称可用（生僻字在当前字库中将以 ? 显示，原名完整保留）";
+                    nicknameHintLabel.style.color = WarnTint;
+                }
+                else
+                {
+                    nicknameHintLabel.text = "昵称可用";
+                    nicknameHintLabel.style.color = SuccessTint;
+                }
             }
+        }
+
+        /// <summary>
+        /// Single source of truth for WorldUI safe area bounds across all resolutions, aspect ratios, and DPI scales (L-03).
+        /// Shared by UpdateWorldNicknames and EnsureOverflowBadgePool click handlers.
+        /// </summary>
+        public static Rect ComputeSafeBounds(Rect panelRect)
+        {
+            if (float.IsNaN(panelRect.width) || float.IsInfinity(panelRect.width) || panelRect.width <= 1f ||
+                float.IsNaN(panelRect.height) || float.IsInfinity(panelRect.height) || panelRect.height <= 1f)
+            {
+                panelRect = new Rect(0f, 0f, RefWidth, RefHeight);
+            }
+            float margin = Mathf.Min(SafeInset, panelRect.width * 0.08f, panelRect.height * 0.08f);
+            return new Rect(
+                panelRect.xMin + margin,
+                panelRect.yMin + margin,
+                Mathf.Max(64f, panelRect.width - margin * 2f),
+                Mathf.Max(64f, panelRect.height - margin * 2f));
+        }
+
+        public static string PruneStaleExpandedId(string expandedId, ISet<string> activeIds)
+        {
+            if (string.IsNullOrEmpty(expandedId) || activeIds == null) return null;
+            return activeIds.Contains(expandedId) ? expandedId : null;
+        }
+
+        private Rect ComputeWorldUiSafeBounds()
+        {
+            return ComputeSafeBounds(worldUiLayer != null ? worldUiLayer.worldBound : default);
+        }
+
+        private bool HasRenderableGlyph(int codePoint)
+        {
+            // Printable ASCII and bundled UI punctuation are always renderable.
+            if ((codePoint >= 0x20 && codePoint <= 0x7E) ||
+                codePoint == 0x2026 || codePoint == 0x00B7 || codePoint == 0x2713 ||
+                codePoint == 0x2190 || codePoint == 0x2014)
+            {
+                return true;
+            }
+            // Unity's Font / Font.HasCharacter(char) only guarantees BMP (16-bit) glyphs;
+            // supplementary plane (Ext-B..I, U+16FE2..16FF1) falls back cleanly to '?' on display while preserving raw data.
+            if (codePoint < 0 || codePoint > 0xFFFF || (codePoint >= 0xD800 && codePoint <= 0xDFFF))
+            {
+                return false;
+            }
+            if (!hasCjkFont)
+            {
+                return true;
+            }
+            return cjkFont.HasCharacter((char)codePoint);
         }
 
         private void RefreshRoleCards()

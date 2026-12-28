@@ -1276,8 +1276,14 @@ public sealed class PixeliveWorld : MonoBehaviour
         }
         for (int i = 0; i < staleActorIdsScratch.Count; i++)
         {
-            Destroy(actors[staleActorIdsScratch[i]].Root);
-            actors.Remove(staleActorIdsScratch[i]);
+            string removedId = staleActorIdsScratch[i];
+            if (interactionHighlightPlayerId == removedId)
+            {
+                interactionHighlightPlayerId = null;
+                interactionHighlightUntil = 0f;
+            }
+            Destroy(actors[removedId].Root);
+            actors.Remove(removedId);
         }
 
         for (int i = 0; i < occlusionFaders.Count; i++)

@@ -517,33 +517,125 @@ namespace Pixelive
             return sb.ToString();
         }
 
+        public const char MissingGlyphFallbackChar = '?';
+
         public static bool IsAllowedServerCodePoint(int cp)
         {
             // ASCII: [a-zA-Z0-9_-]
             if ((cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z') || (cp >= '0' && cp <= '9') || cp == '_' || cp == '-')
                 return true;
 
-            // Unicode Script=Han (BMP + Supplementary CJK Ideograph Extensions A-I & Compatibility Ideographs)
-            if ((cp >= 0x4E00 && cp <= 0x9FFF) ||
-                (cp >= 0x3400 && cp <= 0x4DBF) ||
-                (cp >= 0xF900 && cp <= 0xFAFF) ||
-                (cp >= 0x2E80 && cp <= 0x2EF3) ||
+            // Exact Unicode Script=Han ranges matching Node.js /[^\p{Script=Han}a-zA-Z0-9_-]/gu in server/plaza.ts
+            if ((cp >= 0x2E80 && cp <= 0x2E99) ||
+                (cp >= 0x2E9B && cp <= 0x2EF3) ||
                 (cp >= 0x2F00 && cp <= 0x2FD5) ||
                 cp == 0x3005 || cp == 0x3007 ||
                 (cp >= 0x3021 && cp <= 0x3029) ||
                 (cp >= 0x3038 && cp <= 0x303B) ||
+                (cp >= 0x3400 && cp <= 0x4DBF) ||
+                (cp >= 0x4E00 && cp <= 0x9FFF) ||
+                (cp >= 0xF900 && cp <= 0xFA6D) ||
+                (cp >= 0xFA70 && cp <= 0xFAD9) ||
+                (cp >= 0x16FE2 && cp <= 0x16FE3) ||
+                (cp >= 0x16FF0 && cp <= 0x16FF1) ||
                 (cp >= 0x20000 && cp <= 0x2A6DF) ||
-                (cp >= 0x2A700 && cp <= 0x2B73F) ||
-                (cp >= 0x2B740 && cp <= 0x2B81F) ||
-                (cp >= 0x2B820 && cp <= 0x2CEAF) ||
-                (cp >= 0x2CEB0 && cp <= 0x2EBEF) ||
-                (cp >= 0x2EBF0 && cp <= 0x2EE5F) ||
-                (cp >= 0x2F800 && cp <= 0x2FA1F) ||
-                (cp >= 0x30000 && cp <= 0x3134F) ||
+                (cp >= 0x2A700 && cp <= 0x2B739) ||
+                (cp >= 0x2B740 && cp <= 0x2B81D) ||
+                (cp >= 0x2B820 && cp <= 0x2CEA1) ||
+                (cp >= 0x2CEB0 && cp <= 0x2EBE0) ||
+                (cp >= 0x2EBF0 && cp <= 0x2EE5D) ||
+                (cp >= 0x2F800 && cp <= 0x2FA1D) ||
+                (cp >= 0x30000 && cp <= 0x3134A) ||
                 (cp >= 0x31350 && cp <= 0x323AF))
                 return true;
 
             return false;
+        }
+
+        /// <summary>
+        /// Produces a readable display string for the active font without modifying stored/transmitted raw nicknames.
+        /// Consumes surrogate pairs atomically as single Unicode code points so Ext-B..I characters never split or render blank/tofu.
+        /// Zero-allocation fast path when every code point is renderable.
+        /// </summary>
+        public static string SanitizeForFontDisplay(string text, Func<int, bool> hasGlyph, out bool hadFallback)
+        {
+            hadFallback = false;
+            if (string.IsNullOrEmpty(text) || hasGlyph == null) return text ?? string.Empty;
+
+            // Zero-allocation fast path: scan first and return original string if every code point has a glyph.
+            bool needsReplacement = false;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char ch = text[i];
+                int cp;
+                if (char.IsHighSurrogate(ch))
+                {
+                    if (i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+                    {
+                        cp = char.ConvertToUtf32(ch, text[i + 1]);
+                        i++;
+                    }
+                    else
+                    {
+                        needsReplacement = true;
+                        break;
+                    }
+                }
+                else if (char.IsLowSurrogate(ch))
+                {
+                    needsReplacement = true;
+                    break;
+                }
+                else
+                {
+                    cp = ch;
+                }
+
+                if (!hasGlyph(cp))
+                {
+                    needsReplacement = true;
+                    break;
+                }
+            }
+
+            if (!needsReplacement) return text;
+
+            hadFallback = true;
+            var sb = new System.Text.StringBuilder(text.Length);
+            for (int i = 0; i < text.Length; i++)
+            {
+                char ch = text[i];
+                if (char.IsHighSurrogate(ch))
+                {
+                    if (i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+                    {
+                        int cp = char.ConvertToUtf32(ch, text[i + 1]);
+                        if (hasGlyph(cp))
+                        {
+                            sb.Append(ch);
+                            sb.Append(text[i + 1]);
+                        }
+                        else
+                        {
+                            sb.Append(MissingGlyphFallbackChar);
+                        }
+                        i++;
+                    }
+                    else
+                    {
+                        sb.Append(MissingGlyphFallbackChar);
+                    }
+                }
+                else if (char.IsLowSurrogate(ch))
+                {
+                    sb.Append(MissingGlyphFallbackChar);
+                }
+                else
+                {
+                    sb.Append(hasGlyph(ch) ? ch : MissingGlyphFallbackChar);
+                }
+            }
+            return sb.ToString();
         }
 
         public static string TruncateByGraphemes(string text, int maxGraphemes, out bool wasTruncated)
