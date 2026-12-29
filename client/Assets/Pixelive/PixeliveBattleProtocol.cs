@@ -41,6 +41,7 @@ namespace Pixelive
     [Serializable]
     public sealed class BattlePlayerDto
     {
+        public int side;
         public string id;
         public string name;
         public int seatIndex;
@@ -88,6 +89,7 @@ namespace Pixelive
     [Serializable]
     public sealed class BattleLeaderboardEntryDto
     {
+        public int side;
         public int rank;
         public string id;
         public string name;
@@ -101,6 +103,7 @@ namespace Pixelive
     [Serializable]
     public sealed class BattleSnapshotDto
     {
+        public int blue, red;
         public string roomId;
         public int stateVersion;
         public string phase;

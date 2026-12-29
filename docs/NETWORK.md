@@ -154,3 +154,13 @@
 ## Snowbell Arena 地图版本
 
 `battle` 房间的 JSON 快照包含 `config.arenaSize` 与 `config.mapRevision`。地图版本由 `server/snowbell_arena.json` 计算，Unity Editor 将同一版本固化到现场使用的 Prefab。联机出现版本不一致时，Unity 退出该房间并提示更新。需同步重建客户端地图和服务端。控制器的观察快照同时提供地图边界、角色半径、出生位置、补给候选点及障碍物，以便客户端或控制器构建可达区。
+
+## 小镇聊天 agentTalk
+
+PointPreview 客户端只提供大厅聊天，发送时 to 固定为空字符串，忽略私聊，操作错误仍通过临时提示显示。服务端保留旧版投递能力以兼容已有客户端。大厅在本地保留最近 200 条消息，退出小镇后清空。
+
+客户端向 world 发送对象 `{to,text,address?}`。大厅可选 address 为点选对象的 sessionId，服务端验证对象并补充 target 昵称。该消息仍对全镇真人公开，只有选中的 Agent 接受指令，可跨越普通招呼的 5 格范围。目标失效时返回提示，不转普通发言。仅空字符串 to 表示大厅，其他字符串指定同房间 sessionId 私聊。服务端从连接确定发送者、昵称和频道，禁止自发自收、Bot 参与或伪造系统消息。每个发送者间隔至少 500 毫秒，文本最多 60 个 Unicode 码点，过滤控制字符和格式字符。
+
+服务端发出 JSON 字符串 `{channel,from,name,to,address?,target?,text}`。hall 对同镇真人广播，附近 5 格内的 Agent 可收到真人大厅消息。private 只发给目标及发送方真人。真人相互私聊不限距离，与 Agent 私聊须在 5 格内。目标无效时返回 system 提示，不降级广播。系统频道也收集客户端通知。气泡为本地 UI，继承消息投递范围。服务端无历史记录，当前本地试玩未启用生产身份认证。
+
+在独立本机服务上运行 node server/chat_smoke.mjs 测试大厅、私聊隔离、无效收件人及频道防伪。可用 PORT 指定测试端口。

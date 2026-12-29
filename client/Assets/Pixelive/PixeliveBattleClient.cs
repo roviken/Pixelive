@@ -11,7 +11,7 @@ namespace Pixelive
     /// Self-contained Phase 03 Snowball Battle client manager.
     /// Zero-regression entry button overlaid in town -> connects to Colyseus "battle" room,
     /// renders the authored Snowbell Arena prefab,
-    /// handles WASD move + click/space throw + R ready/rematch, shows CJK Battle HUD,
+    /// handles WASD move + click/space throw + R ready, shows CJK Battle HUD,
     /// live leaderboard, results overlay, and clean return to Christmas Town.
     /// </summary>
     public sealed class PixeliveBattleClient : MonoBehaviour
@@ -79,13 +79,13 @@ namespace Pixelive
         private VisualElement centerOverlay;
         private Label overlayTitle;
         private Label overlayBody;
-        private Button readyRematchBtn;
+        private Button readyButton;
         private Button returnTownBtn;
         private Button hudReturnBtn;
 
         private bool inBattle;
         private bool connecting;
-        private bool sawResultsPhase;
+        private double returnDeadline;
         private Room<NoState> battleRoom;
         private BattleSnapshotDto latest;
         private string statusToast;
@@ -357,15 +357,15 @@ namespace Pixelive
             var btnRow = new VisualElement();
             btnRow.style.flexDirection = FlexDirection.Row;
             btnRow.style.justifyContent = Justify.Center;
-            readyRematchBtn = new Button(OnReadyOrRematchClicked) { text = "准备" };
-            ApplyFont(readyRematchBtn);
-            readyRematchBtn.style.fontSize = 24f;
-            readyRematchBtn.style.paddingLeft = 24f;
-            readyRematchBtn.style.paddingRight = 24f;
-            readyRematchBtn.style.paddingTop = 10f;
-            readyRematchBtn.style.paddingBottom = 10f;
-            readyRematchBtn.style.backgroundColor = (Color)new Color32(255, 202, 97, 255);
-            readyRematchBtn.style.color = (Color)new Color32(33, 26, 32, 255);
+            readyButton = new Button(OnReadyClicked) { text = "准备" };
+            ApplyFont(readyButton);
+            readyButton.style.fontSize = 24f;
+            readyButton.style.paddingLeft = 24f;
+            readyButton.style.paddingRight = 24f;
+            readyButton.style.paddingTop = 10f;
+            readyButton.style.paddingBottom = 10f;
+            readyButton.style.backgroundColor = (Color)new Color32(255, 202, 97, 255);
+            readyButton.style.color = (Color)new Color32(33, 26, 32, 255);
 
             returnTownBtn = new Button(() => LeaveBattleInternal(restoreTown: true)) { text = sceneArena == null ? "返回小镇" : "退出房间" };
             ApplyFont(returnTownBtn);
@@ -378,7 +378,7 @@ namespace Pixelive
             returnTownBtn.style.backgroundColor = (Color)new Color32(42, 59, 84, 255);
             returnTownBtn.style.color = (Color)new Color32(255, 240, 203, 255);
 
-            btnRow.Add(readyRematchBtn);
+            btnRow.Add(readyButton);
             btnRow.Add(returnTownBtn);
             centerOverlay.Add(overlayTitle);
             centerOverlay.Add(overlayBody);
@@ -468,7 +468,7 @@ namespace Pixelive
             }
             inBattle = false;
             connecting = false;
-            sawResultsPhase = false;
+            returnDeadline = 0;
             latest = null;
             DestroyArenaScene();
 
@@ -490,8 +490,9 @@ namespace Pixelive
         private void OnBattleLeave(int code)
         {
             if (!inBattle) return;
+            bool finished = returnDeadline > 0;
             LeaveBattleInternal(restoreTown: true);
-            portalNotice?.Invoke("竞技场连接已结束，可在北门重新准备");
+            if (!finished) portalNotice?.Invoke("竞技场连接已结束，可在北门重新准备");
         }
 
         private void OnBattleSnapshot(string raw)
@@ -509,7 +510,13 @@ namespace Pixelive
                     return;
                 }
                 latest = snapshot;
-                if (sawResultsPhase && snapshot.phase != PixeliveBattlePhases.Results)
+                if (snapshot.phase == PixeliveBattlePhases.Results)
+                {
+                    // Later packets may shorten the countdown but cannot extend it.
+                    double deadline = Time.realtimeSinceStartupAsDouble + snapshot.timeRemainingMs / 1000.0;
+                    returnDeadline = returnDeadline > 0 ? Math.Min(returnDeadline, deadline) : deadline;
+                }
+                else if (returnDeadline > 0)
                 {
                     LeaveBattleInternal(restoreTown: true);
                     return;
@@ -559,15 +566,10 @@ namespace Pixelive
             }
         }
 
-        private void OnReadyOrRematchClicked()
+        private void OnReadyClicked()
         {
-            if (battleRoom == null || latest == null) return;
-            if (latest.phase == PixeliveBattlePhases.Results)
-            {
-                return;
-            }
+            if (fromPortal || battleRoom == null || latest?.phase != PixeliveBattlePhases.Waiting) return;
             var self = FindSelf();
-            if (fromPortal) return;
             bool nextReady = self == null || !self.ready;
             _ = battleRoom.Send("setReady", new Dictionary<string, object> { { "ready", nextReady } });
         }
@@ -685,7 +687,7 @@ namespace Pixelive
                     _ = battleRoom.Send("move", $"{move.x},{move.y}");
                 }
 
-                if (kb.rKey.wasPressedThisFrame) OnReadyOrRematchClicked();
+                if (kb.rKey.wasPressedThisFrame) OnReadyClicked();
                 if (kb.spaceKey.wasPressedThisFrame) TryThrow(lastFacing);
             }
 
@@ -741,6 +743,7 @@ namespace Pixelive
                     av.Shield.enabled = p.shieldActive && p.alive;
                     av.Body.enabled = p.alive;
                     av.Shadow.enabled = p.alive;
+                    if (p.side != 0) av.Shadow.color = p.side == 1 ? new Color32(45,147,255,255) : new Color32(255,70,75,255);
 
                     var delta = new Vector2(p.x, p.y) - av.LastPos;
                     bool moving = delta.sqrMagnitude > 0.0004f;
@@ -898,16 +901,17 @@ namespace Pixelive
             }
             else
             {
-                bool won = mine.rank == 1;
-                overlayTitle.text = won ? "胜利" : "失败";
+                bool won = mine.side == 0 ? mine.rank == 1 : mine.side == 1 ? latest.blue > latest.red : latest.red > latest.blue;
+                overlayTitle.text = mine.side != 0 && latest.red == latest.blue ? "平局" : won ? "胜利" : "失败";
                 overlayTitle.style.color = won ? (Color)new Color32(255, 206, 104, 255) : (Color)new Color32(255, 154, 149, 255);
                 overlayBody.text = $"第 {mine.rank} 名 / 共 {latest.leaderboard.Length} 人    {mine.score} 分    命中 {mine.hits}    击倒 {mine.kos}    阵亡 {mine.deaths}";
             }
+            if (mine != null && mine.side != 0) overlayBody.text = $"蓝队 {latest.blue}  ·  红队 {latest.red}     个人 {mine.score} 分";
             AddStandingRow(false, true, "排名", "玩家", "积分", "命中", "击倒", "阵亡");
             foreach (var entry in latest.leaderboard)
             {
                 bool local = entry.id == battleRoom.SessionId;
-                AddStandingRow(local, false, entry.rank.ToString(), local ? $"[我] {entry.name}" : entry.name,
+                AddStandingRow(local, false, entry.rank.ToString(), (entry.side == 1 ? "蓝 " : entry.side == 2 ? "红 " : "") + (local ? "我 " : entry.id.StartsWith("cpu-") ? "AI " : "") + entry.name,
                     entry.score.ToString(), entry.hits.ToString(), entry.kos.ToString(), entry.deaths.ToString());
             }
         }
@@ -916,7 +920,17 @@ namespace Pixelive
         {
             if (latest == null) return;
             phaseLabel.text = PixeliveBattlePhases.DisplayLabel(latest.phase);
-            timerLabel.text = $"{Mathf.CeilToInt(latest.timeRemainingMs / 1000f)}s";
+            bool results = latest.phase == PixeliveBattlePhases.Results;
+            int seconds = results
+                ? (int)Math.Ceiling(returnDeadline - Time.realtimeSinceStartupAsDouble)
+                : Mathf.CeilToInt(latest.timeRemainingMs / 1000f);
+            if (results && seconds <= 0)
+            {
+                LeaveBattleInternal(restoreTown: true);
+                return;
+            }
+            timerLabel.text = $"{seconds}s";
+            hudReturnBtn.style.display = results ? DisplayStyle.None : DisplayStyle.Flex;
             countLabel.text = $"{latest.playerCount}/{latest.maxPlayers}";
             toastLabel.text = Time.time < toastUntil ? statusToast : string.Empty;
 
@@ -931,7 +945,6 @@ namespace Pixelive
                 buffLabel.text = string.IsNullOrEmpty(buffs) ? "WASD 移动 / 左键或空格 投掷" : $"增益: {buffs}";
             }
 
-            bool results = latest.phase == PixeliveBattlePhases.Results;
             lbPanel.style.display = results ? DisplayStyle.None : DisplayStyle.Flex;
             if (!results && standings.childCount > 0) standings.Clear();
             centerOverlay.style.width = results ? 808f : 560f;
@@ -941,13 +954,13 @@ namespace Pixelive
                 var lines = new List<string>(latest.leaderboard.Length);
                 foreach (var e in latest.leaderboard)
                 {
-                    lines.Add($"#{e.rank} {e.name}  {e.score}分 ({e.kos}/{e.deaths})");
+                    lines.Add($"#{e.rank} {(e.side == 1 ? "蓝 " : e.side == 2 ? "红 " : "")}{e.name}  {e.score}分 ({e.kos}/{e.deaths})");
                 }
-                leaderboardText.text = string.Join("\n", lines);
+                leaderboardText.text = (self != null && self.side != 0 ? $"蓝 {latest.blue}  :  {latest.red} 红   我方{(self.side == 1 ? "蓝" : "红")}\n" : "") + string.Join("\n", lines);
             }
 
             bool hideActionBtn = results || (fromPortal && latest.phase == PixeliveBattlePhases.Waiting);
-            readyRematchBtn.style.display = hideActionBtn ? DisplayStyle.None : DisplayStyle.Flex;
+            readyButton.style.display = hideActionBtn ? DisplayStyle.None : DisplayStyle.Flex;
             returnTownBtn.style.marginLeft = hideActionBtn ? 0f : 16f;
             if (latest.phase == PixeliveBattlePhases.Waiting)
             {
@@ -955,21 +968,14 @@ namespace Pixelive
                 overlayTitle.style.color = (Color)new Color32(255, 202, 97, 255);
                 overlayTitle.text = "雪球竞技场 — 等待开始";
                 overlayBody.text = fromPortal ? $"等待队友入场 · {latest.playerCount}/{latest.maxPlayers}" : $"当前 {latest.playerCount}/{latest.maxPlayers} 人（至少 {latest.minPlayers} 人可开赛）。点击准备或按 [R] 立即准备。";
-                readyRematchBtn.text = (self != null && self.ready) ? "取消准备" : "准备";
+                readyButton.text = (self != null && self.ready) ? "取消准备" : "准备";
                 returnTownBtn.text = sceneArena == null ? "返回小镇" : "退出房间";
             }
-            else if (latest.phase == PixeliveBattlePhases.Results)
+            else if (results)
             {
-                sawResultsPhase = true;
-                if (latest.timeRemainingMs <= 0)
-                {
-                    LeaveBattleInternal(restoreTown: true);
-                    return;
-                }
-                int remainingSec = Mathf.CeilToInt(Mathf.Max(0, latest.timeRemainingMs) / 1000f);
                 centerOverlay.style.display = DisplayStyle.Flex;
                 ShowFinalStandings();
-                returnTownBtn.text = sceneArena == null ? $"返回小镇 ({remainingSec}s)" : $"退出房间 ({remainingSec}s)";
+                returnTownBtn.text = sceneArena == null ? $"返回小镇（{seconds} 秒后自动返回）" : $"退出房间（{seconds} 秒）";
             }
             else
             {

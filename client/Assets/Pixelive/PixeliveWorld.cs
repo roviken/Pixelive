@@ -44,6 +44,9 @@ public sealed class PixeliveWorld : MonoBehaviour
         public PixeliveFacing Facing = PixeliveFacing.SE;
     }
 
+    private readonly Queue<Vector2> townRoute = new Queue<Vector2>();
+    private float routeProgressUntil;
+    private float routeDistance;
     private const float SnapshotTimeoutSeconds = 2.5f;
     private const float CameraOrthoSize = 4.21875f; // Exact 2x pixel scale at 1080p with PPU=64
     private const float CameraSnapPpu = 128f;       // Half-texel snap keeps 2:1 isometric edges crisp
@@ -217,7 +220,12 @@ public sealed class PixeliveWorld : MonoBehaviour
         ui = new PixeliveUiController(gameObject, stateMachine);
         ui.OnJoinRequested += HandleJoinRequested;
         ui.OnLeaveRequested += HandleLeaveRequested;
-        ui.OnReadyToggleRequested += HandleReadyToggleRequested;
+        ui.OnTownClick += HandleTownClick;
+        ui.OnNameClick += AddressPlayer;
+        ui.OnAgentTalk += (address, text) => {
+            if (room != null) SafeSend(room, "agentTalk", new Dictionary<string, object> { ["to"] = "", ["address"] = address, ["text"] = text });
+        };
+        ui.OnSnow += cmd => { if (room != null) SafeSend(room, "snow", cmd); };
         ui.OnRetryRequested += HandleRetryRequested;
         ui.OnLandmarkInteractRequested += HandleLandmarkInteractRequested;
         ui.OnUserGestureDetected += HandleUserGesture;
@@ -355,7 +363,7 @@ public sealed class PixeliveWorld : MonoBehaviour
 
         var readyTile = ScriptableObject.CreateInstance<Tile>();
         readyTile.sprite = artCatalog != null && artCatalog.TileIcePatch != null ? artCatalog.TileIcePatch : diamondTileSprite;
-        readyTile.color = artCatalog != null && artCatalog.TileIcePatch != null ? new Color32(255, 224, 150, 210) : new Color32(255, 202, 97, 130);
+        readyTile.color = artCatalog != null && artCatalog.TileIcePatch != null ? new Color32(165, 222, 255, 92) : new Color32(149, 224, 255, 85);
         rebuildDisposableAssets.Add(readyTile);
 
         int minIdx = plazaConfig.TileIndexMin;
@@ -817,6 +825,9 @@ public sealed class PixeliveWorld : MonoBehaviour
         lastAppliedStateVersion = -1;
         lastObservedPhase = PixelivePhases.Plaza;
         lastObservedSelfReady = false;
+        ui?.SnowState("{}");
+        townRoute.Clear();
+        ui?.ResetChat();
         ResetLandmarkState();
         ui.SetBusy(true);
         SendStopMoveIfConnected();
@@ -881,6 +892,15 @@ public sealed class PixeliveWorld : MonoBehaviour
                 {
                     HandleWorldSnapshot(json);
                 }
+            });
+            joined.OnMessage<string>("agentTalk", json =>
+            {
+                if (this && seq == connectionSeq && room == joined && !PixeliveBattleClient.IsBattleActive)
+                    ui.ReceiveAgentTalk(json, joined.SessionId);
+            });
+            joined.OnMessage<string>("snow", json =>
+            {
+                if (this && seq == connectionSeq && room == joined) ui.SnowState(json);
             });
             joined.OnMessage<string>("portalSeat", json =>
             {
@@ -1292,6 +1312,7 @@ public sealed class PixeliveWorld : MonoBehaviour
                 interactionHighlightPlayerId = null;
                 interactionHighlightUntil = 0f;
             }
+            ui.CancelSpeaker(removedId);
             Destroy(actors[removedId].Root);
             actors.Remove(removedId);
         }
@@ -1321,6 +1342,7 @@ public sealed class PixeliveWorld : MonoBehaviour
             lastObservedPhase = phaseNow;
             lastObservedSelfReady = selfReadyNow;
 
+            ui.SnowZone(selfPlayer != null && selfPlayer.inReadyZone);
             ui.ApplyReadyHud(PixeliveReadyStateEvaluator.Evaluate(snapshot, room?.SessionId, room?.RoomId, stateMachine.IsBusy));
 
             // Evaluate nearest interactable landmark (North Gate priority: returns null inside readyZone)
@@ -1451,7 +1473,7 @@ public sealed class PixeliveWorld : MonoBehaviour
             return;
         }
 
-        if (PixeliveBattleClient.IsBattleActive) return;
+        if (PixeliveBattleClient.IsBattleActive) { townRoute.Clear(); return; }
 
         // Graceful fallback if connected to legacy server that doesn't handle "interact"
         if (interactPending && Time.unscaledTime >= interactPendingUntil)
@@ -1500,6 +1522,11 @@ public sealed class PixeliveWorld : MonoBehaviour
             foreach (var view in actors.Values)
             {
                 if (view.Root == null) continue;
+                if (!view.IsSelf)
+                {
+                    var feet = cam.WorldToViewportPoint(view.Root.transform.position);
+                    if (feet.z <= 0 || feet.x < 0 || feet.x > 1 || feet.y < 0 || feet.y > 1) continue;
+                }
                 Vector3 headWorld = view.Root.transform.position + new Vector3(0f, view.IsSelf ? 0.98f : 0.88f, 0f);
                 Vector2 anchorPanel = ui.WorldToPanel(cam, headWorld);
                 float distSq = view.IsSelf ? 0f : (view.LastLogicalPos - selfLogical).sqrMagnitude;
@@ -1526,6 +1553,8 @@ public sealed class PixeliveWorld : MonoBehaviour
         {
             if (kb.escapeKey.wasPressedThisFrame)
             {
+                ui.CancelSpeaker();
+                townRoute.Clear();
                 ui.ClosePopupsOnEscape();
                 openLandmarkCardId = null;
             }
@@ -1533,7 +1562,7 @@ public sealed class PixeliveWorld : MonoBehaviour
             {
                 var self = Array.Find(latestSnapshot.players, player => player.id == room.SessionId);
                 if (self != null && self.inReadyZone)
-                    HandleReadyToggleRequested(!self.ready);
+                    ui.SnowZone(true);
                 else if (activeNearestLandmark != null)
                 {
                     audioManager?.NotifyUserGesture();
@@ -1547,6 +1576,10 @@ public sealed class PixeliveWorld : MonoBehaviour
         Vector2Int move = (ui.IsTextInputFocused || ui.IsModalVisible || !Application.isFocused)
             ? Vector2Int.zero
             : controller.Read();
+        if (move != Vector2Int.zero || ui.IsTextInputFocused || ui.IsModalVisible || !Application.isFocused)
+            townRoute.Clear();
+        else if (selfView != null && townRoute.Count > 0)
+            move = FollowRoute(selfView.LastLogicalPos);
 
         // M6: send "0,0" once on stop, then stay silent while idle; refresh every 100ms only while moving.
         if (move == Vector2Int.zero)
@@ -1564,16 +1597,129 @@ public sealed class PixeliveWorld : MonoBehaviour
         SafeSend(room, PixeliveProtocol.MsgMove, PixeliveProtocol.FormatMove(move.x, move.y));
     }
 
+    private void AddressPlayer(string id)
+    {
+        if (room == null || PixeliveBattleClient.IsBattleActive ||
+            !actors.TryGetValue(id, out var actor) || actor.IsSelf || actor.ActorKind == PixeliveActorKinds.Bot) return;
+        townRoute.Clear();
+        ui.ChooseSpeaker(id, actor.DisplayName);
+    }
+
+    private void HandleTownClick(Vector2 pointer)
+    {
+        if (room == null || cam == null || PixeliveBattleClient.IsBattleActive ||
+            !actors.TryGetValue(room.SessionId, out var self)) return;
+        Vector2 origin = ui.WorldToPanel(cam, Vector3.zero);
+        float scale = ui.WorldToPanel(cam, Vector3.right).x - origin.x;
+        if (scale <= 0) return;
+        Vector2 world = (pointer - origin) / scale;
+        world.y = -world.y;
+        ActorView hit = null;
+        foreach (var actor in actors.Values)
+        {
+            if (actor.Root == null || actor.IsSelf || actor.ActorKind == PixeliveActorKinds.Bot) continue;
+            Vector2 offset = world - (Vector2)actor.Root.transform.position;
+            if (Mathf.Abs(offset.x) <= .28f && offset.y >= -.06f && offset.y <= .84f &&
+                (hit == null || actor.Body.sortingOrder > hit.Body.sortingOrder)) hit = actor;
+        }
+        if (hit != null) { AddressPlayer(hit.Id); return; }
+
+        Vector2 u = plazaConfig.ProjectionX, v = plazaConfig.ProjectionY;
+        float det = u.x*v.y-u.y*v.x;
+        if (Mathf.Abs(det) < 0.0001f) return;
+        Vector2 target = new Vector2(world.x*v.y-world.y*u.y, world.y*u.x-world.x*v.x) / det;
+        if (!CanStand(target)) return;
+        ui.BlurChat();
+        PlanRoute(self.LastLogicalPos, target);
+    }
+
+    private bool CanStand(Vector2 pos)
+    {
+        float bound = plazaConfig.PlayerCenterBounds, radius = plazaConfig.PlayerRadius;
+        if (Mathf.Abs(pos.x)>bound || Mathf.Abs(pos.y)>bound) return false;
+        foreach (var circle in plazaConfig.CircleObstacles)
+            if (Vector2.Distance(pos,circle.Center)<circle.Radius+radius) return false;
+        foreach (var rect in plazaConfig.RectObstacles)
+            if (pos.x>rect.MinX-radius && pos.x<rect.MaxX+radius &&
+                pos.y>rect.MinY-radius && pos.y<rect.MaxY+radius) return false;
+        return true;
+    }
+
+    // Plan on half-tile cells. The server still receives only the standard eight-way move input.
+    private void PlanRoute(Vector2 start, Vector2 target)
+    {
+        townRoute.Clear();
+        var frontier = new Queue<Vector2Int>();
+        var parent = new Dictionary<Vector2Int,Vector2Int>();
+        Vector2 At(Vector2Int cell) => start + (Vector2)cell * .5f;
+        var best = Vector2Int.zero;
+        float distance = Vector2.Distance(start,target);
+        frontier.Enqueue(best);
+        parent[best] = best;
+        while (frontier.Count > 0 && distance > .36f)
+        {
+            var cell = frontier.Dequeue();
+            for (int x=-1; x<=1; x++)
+            for (int y=-1; y<=1; y++)
+            {
+                var next = cell + new Vector2Int(x,y);
+                if (parent.ContainsKey(next) || !CanStand(At(next))) continue;
+                if (x!=0 && y!=0 && (!CanStand(At(cell+new Vector2Int(x,0))) ||
+                                      !CanStand(At(cell+new Vector2Int(0,y))))) continue;
+                parent[next] = cell;
+                frontier.Enqueue(next);
+                float d = Vector2.Distance(At(next),target);
+                if (d < distance) { distance=d; best=next; }
+            }
+        }
+        var turns = new Stack<Vector2>();
+        var previous = Vector2Int.zero;
+        while (best != Vector2Int.zero)
+        {
+            var direction = best - parent[best];
+            if (direction != previous) turns.Push(At(best));
+            previous = direction;
+            best = parent[best];
+        }
+        foreach (var turn in turns) townRoute.Enqueue(turn);
+        if (distance <= .36f) townRoute.Enqueue(target);
+        routeDistance = float.MaxValue;
+    }
+
+    private Vector2Int FollowRoute(Vector2 pos)
+    {
+        while (townRoute.Count > 0)
+        {
+            var delta = townRoute.Peek()-pos;
+            int Axis(float d) => Mathf.Abs(d)<.18f ? 0 : Math.Sign(d);
+            var direction = new Vector2Int(Axis(delta.x),Axis(delta.y));
+            if (direction != Vector2Int.zero)
+            {
+                if (delta.magnitude < routeDistance-.02f)
+                {
+                    routeDistance = delta.magnitude;
+                    routeProgressUntil = Time.unscaledTime+1.2f;
+                }
+                if (Time.unscaledTime < routeProgressUntil) return direction;
+                townRoute.Clear();
+                break;
+            }
+            townRoute.Dequeue();
+            routeDistance = float.MaxValue;
+        }
+        return Vector2Int.zero;
+    }
+
     private void OnApplicationFocus(bool hasFocus)
     {
         if (hasFocus) noSnapshotSeconds = 0f;
-        else SendStopMoveIfConnected();
+        else { ui?.BlurChat(); SendStopMoveIfConnected(); }
     }
 
     private void OnApplicationPause(bool paused)
     {
         if (!paused) noSnapshotSeconds = 0f;
-        else SendStopMoveIfConnected();
+        else { ui?.BlurChat(); SendStopMoveIfConnected(); }
     }
 
     private void SendStopMoveIfConnected()

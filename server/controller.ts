@@ -4,6 +4,7 @@ import type { PowerupKind } from "./arena_config.js";
 export type BattlePhase = "waiting" | "countdown" | "playing" | "results";
 
 export type PublicBattlePlayer = {
+  side: number;
   id: string;
   name: string;
   seatIndex: SeatIndex;
@@ -45,6 +46,7 @@ export type PublicPowerup = {
 };
 
 export type LeaderboardEntry = {
+  side: number;
   rank: number;
   id: string;
   name: string;

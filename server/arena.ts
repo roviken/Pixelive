@@ -1,3 +1,4 @@
+import { release, returned } from "./snowQueue.js";
 import { Room, type Client } from "@colyseus/core";
 import { ARENA_CONFIG, type BattleConfig, type PowerupKind } from "./arena_config.js";
 import {
@@ -94,6 +95,7 @@ export type BattleEvent =
   | { type: "powerupPickup"; at: number; id: string; kind: PowerupKind; playerId: string; x: number; y: number };
 
 export type BattleSnapshot = {
+  blue: number; red: number;
   roomId: string;
   stateVersion: number;
   phase: BattlePhase;
@@ -216,6 +218,8 @@ function snowballPathHitsObstacle(
 export class BattleEngine {
   readonly config: BattleConfig;
   readonly roomId: string;
+  readonly sides = new Map<string, number>();
+  private totals = [0,0,0];
   private players = new Map<string, BattlePlayerInternal>();
   private seats: (string | null)[];
   private snowballs = new Map<string, SnowballInternal>();
@@ -496,6 +500,7 @@ export class BattleEngine {
     const timeRemainingMs = this.phaseEndsAt > 0 ? Math.max(0, Math.round(this.phaseEndsAt - now)) : 0;
 
     return {
+      blue: this.totals[1], red: this.totals[2],
       roomId: this.roomId,
       stateVersion: this.stateVersion,
       phase: this.phase,
@@ -723,6 +728,7 @@ export class BattleEngine {
 
   private applyPowerup(p: BattlePlayerInternal, pu: PowerupInternal, now: number): void {
     p.score += this.config.scoring.powerupPoints;
+    this.totals[this.sides.get(p.id) ?? 0] += this.config.scoring.powerupPoints;
     switch (pu.kind) {
       case "ammo_pack":
         p.ammo = this.config.maxAmmo;
@@ -769,6 +775,7 @@ export class BattleEngine {
 
       let removed = false;
       for (const target of this.players.values()) {
+        if (this.sides.get(target.id) && this.sides.get(target.id) === this.sides.get(ball.ownerId)) continue;
         if (!target.alive || target.id === ball.ownerId || target.invulnUntil > now) continue;
         const dx = target.x - ball.x;
         const dy = target.y - ball.y;
@@ -791,6 +798,7 @@ export class BattleEngine {
           if (attacker) {
             attacker.hits += 1;
             attacker.score += scoring.hitPoints;
+            this.totals[this.sides.get(attacker.id) ?? 0] += scoring.hitPoints;
           }
           this.pendingEvents.push({
             type: "hit",
@@ -811,6 +819,7 @@ export class BattleEngine {
             if (attacker) {
               attacker.kos += 1;
               attacker.score += scoring.koPoints;
+              this.totals[this.sides.get(attacker.id) ?? 0] += scoring.koPoints;
             }
             this.pendingEvents.push({
               type: "ko",
@@ -870,6 +879,7 @@ export class BattleEngine {
     return sorted.map((p, idx) => ({
       rank: idx + 1,
       id: p.id,
+      side: this.sides.get(p.id) ?? 0,
       name: p.name,
       seatIndex: p.seatIndex,
       score: p.score,
@@ -882,6 +892,7 @@ export class BattleEngine {
   private toPublicPlayer(p: BattlePlayerInternal, now: number): PublicBattlePlayer {
     return {
       id: p.id,
+      side: this.sides.get(p.id) ?? 0,
       name: p.name,
       seatIndex: p.seatIndex,
       roleId: p.roleId,
@@ -975,14 +986,50 @@ export class BattleRoom extends Room {
 /** Only server-reserved seats may enter a portal party. */
 export class PortalBattleRoom extends BattleRoom {
   private assembling = true;
+  private mode?: string;
+  private bots: string[] = [];
 
-  protected override get battleConfig(): BattleConfig {
-    return { ...ARENA_CONFIG, countdownMs: 3000 };
+  override onDispose() {
+    release(this.roomId);
+    super.onDispose();
   }
 
-  override async onCreate(options?: { partySize?: number }) {
+  private fill() {
+    const sides = this.engine.sides;
+    const names = ["Milo","Maple","Pip","Coco","Finn","Luna"];
+    for (let i=0; this.engine.getPlayerCount()<6; i++) {
+      const id="cpu-"+i;
+      const side=this.mode==="ffa"?0:[...sides.values()].filter(x=>x===1).length<3?1:2;
+      if(!this.engine.addPlayer(id,{name:names[i],actorKind:"bot",roleId:i%2?"boy":"girl"})) break;
+      sides.set(id,side);
+      this.bots.push(id);
+    }
+    this.clock.setInterval(()=>{
+      if(this.engine.getPhase()!=="playing") return;
+      const {players}=this.engine.buildSnapshot();
+      for(const bot of players.filter(p=>p.alive && this.bots.includes(p.id))) {
+        const dist=(p:PublicBattlePlayer)=>Math.hypot(p.x-bot.x,p.y-bot.y);
+        const enemy=players.filter(p=>p.alive && p.id!==bot.id && (!bot.side || p.side!==bot.side))
+          .sort((a,b)=>dist(a)-dist(b))[0];
+        if(!enemy) continue;
+        const dx=enemy.x-bot.x,dy=enemy.y-bot.y;
+        const turn=Math.sin(Date.now()/1150+bot.seatIndex)>0?1:-1;
+        const sign=(v:number)=>Math.abs(v)<0.4?0:Math.sign(v);
+        const flank=dist(enemy)<6 || Math.random()<0.28;
+        this.engine.setMove(bot.id,flank?[turn*sign(dy),-turn*sign(dx)].join(","):[sign(dx),sign(dy)].join(","));
+        if(dist(enemy)<12 && Math.random()<0.23) this.engine.throwSnowball(bot.id,{dx:dx+Math.random()*2-1,dy:dy+Math.random()*2-1});
+      }
+    },250);
+  }
+
+  protected override get battleConfig(): BattleConfig {
+    return { ...ARENA_CONFIG, countdownMs: 3000, ...(this.mode ? {maxPlayers:6, matchDurationMs:120000} : {}) };
+  }
+
+  override async onCreate(options?: { partySize?: number; mode?: string }) {
+    this.mode=options?.mode;
     const size = options?.partySize;
-    if (!size || !Number.isInteger(size) || size < ARENA_CONFIG.minPlayers || size > ARENA_CONFIG.maxPlayers) {
+    if (!size || !Number.isInteger(size) || size < (this.mode==="ffa"?1:ARENA_CONFIG.minPlayers) || size > ARENA_CONFIG.maxPlayers) {
       throw new Error("Invalid portal party");
     }
     this.maxClients = size;
@@ -998,14 +1045,19 @@ export class PortalBattleRoom extends BattleRoom {
 
   override onJoin(client: Client, options?: BattleJoinOptions) {
     if (!this.assembling || !client.auth?.portal) throw new Error("Portal reservation required");
+    this.engine.sides.set(client.sessionId,client.auth.side ?? 0);
     super.onJoin(client, options);
     if (this.engine.getPlayerCount() === this.maxClients) {
       this.assembling = false;
+      if(this.mode) this.fill();
+      for(const bot of this.bots) this.engine.setReady(bot,true);
       for (const member of this.clients) this.engine.setReady(member.sessionId, true);
     }
   }
 
   override onLeave(client: Client) {
+    if(this.mode && this.engine.getPhase()==="results") release(this.roomId);
+    if(this.mode && this.engine.getPhase()!=="waiting") returned(this.roomId,client.auth?.session);
     super.onLeave(client);
     if (this.engine.getPlayerCount() < ARENA_CONFIG.minPlayers && this.engine.getPhase() === "waiting") {
       void this.disconnect();

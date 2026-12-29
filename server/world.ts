@@ -1,5 +1,6 @@
 import { matchMaker, Room, Server, type Client } from "@colyseus/core";
 import { WebSocketTransport } from "@colyseus/ws-transport";
+import * as snow from "./snowQueue.js";
 import { BattleRoom, PortalBattleRoom } from "./arena.js";
 import {
   MAP_CONFIG,
@@ -48,6 +49,7 @@ class World extends Room {
   private players = new Map<string, PlayerState>();
   private seats: (string | null)[] = createSeatTable(MAX_TOWN_CLIENTS);
   private readySeats = createSeatTable(MAX_TOWN_CLIENTS);
+  private talkAt = new Map<string, number>();
   private portalDeadline = 0;
   private portalSeconds = 0;
   private transferring = false;
@@ -58,6 +60,49 @@ class World extends Room {
   private tickCount = 0;
 
   onCreate() {
+    this.onMessage("agentTalk", (client, raw: unknown) => {
+      if (!raw || typeof raw !== "object") return;
+      const {to,text,address = ""} = raw as Record<string,unknown>;
+      if (typeof address !== "string" || typeof to !== "string" || typeof text !== "string" || text.length > 120) return;
+      const from = client.sessionId;
+      const a = this.players.get(from);
+      if (!a || a.actorKind==="bot") return;
+      const now = Date.now();
+      const notify = (text:string) => client.send("agentTalk",JSON.stringify({channel:"system",text}));
+      const line = Array.from(text.replace(/[\p{Cc}\p{Cf}]/gu,"").trim()).slice(0,60).join("");
+      if (!line) return;
+      if (now-(this.talkAt.get(from) ?? 0)<500) {
+        if(a.actorKind==="human") notify("发得太快了，请稍后再试。");
+        return;
+      }
+      this.talkAt.set(from,now);
+      const label = (p:PlayerState) => (p.actorKind==="agent"?"[AI] ":"")+p.name;
+      const packet={from,name:label(a),to,text:line};
+      // An empty target explicitly selects lobby. Never broadcast a failed whisper.
+      if(to===""){
+        const target=address ? this.players.get(address) : undefined;
+        if(address && (!target || address===from || target.actorKind==="bot"))
+          return notify("对方已经离开或无法对话。");
+        const json=JSON.stringify({...packet,channel:"hall",address,target:target && label(target)});
+        for(const member of this.clients){
+          const p=this.players.get(member.sessionId);
+          if(!p || p.actorKind==="bot") continue;
+          if(p.actorKind==="agent" && (a.actorKind!=="human" || (address ? address!==member.sessionId : Math.hypot(p.x-a.x,p.y-a.y)>5))) continue;
+          member.send("agentTalk",json);
+        }
+        return;
+      }
+      const b=this.players.get(to);
+      const recipient=this.clients.find(c=>c.sessionId===to);
+      if(!b || !recipient || from===to || b.actorKind==="bot" ||
+          (a.actorKind==="agent" && b.actorKind==="agent")) return notify("对方暂时无法接收私聊。");
+      if((a.actorKind==="agent" || b.actorKind==="agent") && Math.hypot(a.x-b.x,a.y-b.y)>5)
+        return notify("请靠近 AI 角色后再私聊。");
+      const json=JSON.stringify({...packet,target:label(b),channel:"private"});
+      recipient.send("agentTalk",json);
+      if(a.actorKind==="human") client.send("agentTalk",json);
+    });
+    this.onMessage("snow", snow.action);
     this.onMessage("move", (client, input: unknown) => {
       const p = this.players.get(client.sessionId);
       if (!p) return;
@@ -70,7 +115,7 @@ class World extends Room {
 
     this.onMessage("setReady", (client, payload: unknown) => {
       const p = this.players.get(client.sessionId);
-      if (!p || this.transferring || !isSetReadyPayload(payload)) return;
+      if (!p || snow.occupied(client) || this.transferring || !isSetReadyPayload(payload)) return;
 
       if (payload.ready) {
         if (!p.inReadyZone) {
@@ -185,6 +230,7 @@ class World extends Room {
     };
 
     this.players.set(id, player);
+    snow.register(client, this.roomId, player);
     this.recomputeAggregate();
     this.stateVersion += 1;
     console.log(
@@ -205,6 +251,8 @@ class World extends Room {
   onLeave(client: Client) {
     const removed = this.players.get(client.sessionId);
     if (!removed) return;
+    this.talkAt.delete(client.sessionId);
+    snow.unregister(client);
     this.players.delete(client.sessionId);
     releaseSeat(this.seats, client.sessionId, removed.seatIndex);
     if (removed.readySeatIndex !== null) {

@@ -455,6 +455,8 @@ async function connect(options, joinRoomId) {
   r.onMessage("portalSeat", raw => { r.portalSeat = JSON.parse(raw); });
   r.actionAcks = [];
   r.landmarkEvents = [];
+  r.onMessage("snow", () => {});
+  r.onMessage("agentTalk", () => {});
   r.onMessage("world", (json) => {
     const bytes = Buffer.byteLength(json, "utf8");
     assert.ok(bytes < MAX_WORLD_BYTES, `world payload bytes ${bytes} must be < ${MAX_WORLD_BYTES}`);
