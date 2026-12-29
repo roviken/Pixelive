@@ -1,5 +1,7 @@
-import { Room, Server, type Client } from "@colyseus/core";
+import { matchMaker, Room, Server, type Client } from "@colyseus/core";
 import { WebSocketTransport } from "@colyseus/ws-transport";
+import * as snow from "./snowQueue.js";
+import { BattleRoom, PortalBattleRoom } from "./arena.js";
 import {
   MAP_CONFIG,
   MAX_TOWN_CLIENTS,
@@ -46,7 +48,11 @@ class World extends Room {
   maxClients = MAX_TOWN_CLIENTS;
   private players = new Map<string, PlayerState>();
   private seats: (string | null)[] = createSeatTable(MAX_TOWN_CLIENTS);
-  private readySeats: [string | null, string | null] = [null, null];
+  private readySeats = createSeatTable(MAX_TOWN_CLIENTS);
+  private talkAt = new Map<string, number>();
+  private portalDeadline = 0;
+  private portalSeconds = 0;
+  private transferring = false;
   private stateVersion = 1;
   private readyCount = 0;
   private phase: WorldPhase = "plaza";
@@ -54,6 +60,49 @@ class World extends Room {
   private tickCount = 0;
 
   onCreate() {
+    this.onMessage("agentTalk", (client, raw: unknown) => {
+      if (!raw || typeof raw !== "object") return;
+      const {to,text,address = ""} = raw as Record<string,unknown>;
+      if (typeof address !== "string" || typeof to !== "string" || typeof text !== "string" || text.length > 120) return;
+      const from = client.sessionId;
+      const a = this.players.get(from);
+      if (!a || a.actorKind==="bot") return;
+      const now = Date.now();
+      const notify = (text:string) => client.send("agentTalk",JSON.stringify({channel:"system",text}));
+      const line = Array.from(text.replace(/[\p{Cc}\p{Cf}]/gu,"").trim()).slice(0,60).join("");
+      if (!line) return;
+      if (now-(this.talkAt.get(from) ?? 0)<500) {
+        if(a.actorKind==="human") notify("发得太快了，请稍后再试。");
+        return;
+      }
+      this.talkAt.set(from,now);
+      const label = (p:PlayerState) => (p.actorKind==="agent"?"[AI] ":"")+p.name;
+      const packet={from,name:label(a),to,text:line};
+      // An empty target explicitly selects lobby. Never broadcast a failed whisper.
+      if(to===""){
+        const target=address ? this.players.get(address) : undefined;
+        if(address && (!target || address===from || target.actorKind==="bot"))
+          return notify("对方已经离开或无法对话。");
+        const json=JSON.stringify({...packet,channel:"hall",address,target:target && label(target)});
+        for(const member of this.clients){
+          const p=this.players.get(member.sessionId);
+          if(!p || p.actorKind==="bot") continue;
+          if(p.actorKind==="agent" && (a.actorKind!=="human" || (address ? address!==member.sessionId : Math.hypot(p.x-a.x,p.y-a.y)>5))) continue;
+          member.send("agentTalk",json);
+        }
+        return;
+      }
+      const b=this.players.get(to);
+      const recipient=this.clients.find(c=>c.sessionId===to);
+      if(!b || !recipient || from===to || b.actorKind==="bot" ||
+          (a.actorKind==="agent" && b.actorKind==="agent")) return notify("对方暂时无法接收私聊。");
+      if((a.actorKind==="agent" || b.actorKind==="agent") && Math.hypot(a.x-b.x,a.y-b.y)>5)
+        return notify("请靠近 AI 角色后再私聊。");
+      const json=JSON.stringify({...packet,target:label(b),channel:"private"});
+      recipient.send("agentTalk",json);
+      if(a.actorKind==="human") client.send("agentTalk",json);
+    });
+    this.onMessage("snow", snow.action);
     this.onMessage("move", (client, input: unknown) => {
       const p = this.players.get(client.sessionId);
       if (!p) return;
@@ -66,7 +115,7 @@ class World extends Room {
 
     this.onMessage("setReady", (client, payload: unknown) => {
       const p = this.players.get(client.sessionId);
-      if (!p || !isSetReadyPayload(payload)) return;
+      if (!p || snow.occupied(client) || this.transferring || !isSetReadyPayload(payload)) return;
 
       if (payload.ready) {
         if (!p.inReadyZone) {
@@ -181,6 +230,7 @@ class World extends Room {
     };
 
     this.players.set(id, player);
+    snow.register(client, this.roomId, player);
     this.recomputeAggregate();
     this.stateVersion += 1;
     console.log(
@@ -201,6 +251,8 @@ class World extends Room {
   onLeave(client: Client) {
     const removed = this.players.get(client.sessionId);
     if (!removed) return;
+    this.talkAt.delete(client.sessionId);
+    snow.unregister(client);
     this.players.delete(client.sessionId);
     releaseSeat(this.seats, client.sessionId, removed.seatIndex);
     if (removed.readySeatIndex !== null) {
@@ -253,6 +305,14 @@ class World extends Room {
     if (this.recomputeAggregate()) {
       changed = true;
     }
+    const seconds = Math.max(0, Math.ceil((this.portalDeadline - now) / 1000));
+    if (seconds !== this.portalSeconds) {
+      this.portalSeconds = seconds;
+      changed = true;
+    }
+    if (!this.transferring && this.portalDeadline && (seconds === 0 || this.readyCount === MAX_TOWN_CLIENTS)) {
+      void this.transferParty();
+    }
     if (changed) {
       this.stateVersion += 1;
     }
@@ -260,9 +320,41 @@ class World extends Room {
     this.broadcast("world", this.serializeWorld());
   }
 
+  private async transferParty() {
+    this.transferring = true;
+    const party = this.clients.filter(client => this.players.get(client.sessionId)?.ready);
+    try {
+      const room = await matchMaker.createRoom("portalBattle", { partySize: party.length });
+      const seats = await Promise.all(party.map(client => {
+        const player = this.players.get(client.sessionId);
+        if (!player?.ready) throw new Error("party changed");
+        const { name, roleId, actorKind } = player;
+        return matchMaker.reserveSeatFor(room, { name, roleId, actorKind }, { portal: true });
+      }));
+      if (!party.every(client => this.players.get(client.sessionId)?.ready)) throw new Error("party changed");
+      party.forEach((client, index) => client.send("portalSeat", JSON.stringify(seats[index])));
+    } catch (error) {
+      console.warn("Portal transfer cancelled", error);
+      for (const client of party) {
+        if (this.players.has(client.sessionId)) client.send("readyNotice", { message: "传送取消，请重新准备" });
+      }
+    } finally {
+      for (const player of this.players.values()) {
+        player.ready = false;
+        player.readySeatIndex = null;
+      }
+      this.readySeats.fill(null);
+      this.recomputeAggregate();
+      this.stateVersion++;
+      this.transferring = false;
+    }
+  }
+
   private recomputeAggregate(): boolean {
     const next = computeReadyState(this.readySeats);
     const changed = next.readyCount !== this.readyCount || next.phase !== this.phase;
+    if (next.readyCount < READY_REQUIRED) this.portalDeadline = 0;
+    else if (!this.portalDeadline) this.portalDeadline = Date.now() + 15000;
     this.readyCount = next.readyCount;
     this.phase = next.phase;
     return changed;
@@ -277,7 +369,8 @@ class World extends Room {
       townCount: this.players.size,
       readyCount: this.readyCount,
       readyRequired: READY_REQUIRED,
-      readySeats: [this.readySeats[0], this.readySeats[1]],
+      readySeats: this.readySeats,
+      portalSeconds: this.portalSeconds,
       features: { ...WORLD_FEATURES },
       map: MAP_CONFIG,
       readyZone: READY_ZONE,
@@ -289,6 +382,8 @@ class World extends Room {
 
 const server = new Server({ transport: new WebSocketTransport({ maxPayload: 4096 }) });
 server.define("world", World);
+server.define("battle", BattleRoom);
+server.define("portalBattle", PortalBattleRoom);
 const port = Number(process.env.PORT || 2567);
 const host = process.env.HOST || "127.0.0.1";
 await server.listen(port, host);

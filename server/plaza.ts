@@ -3,7 +3,7 @@ import { performance } from "node:perf_hooks";
 export type RoleId = "boy" | "girl";
 export type ActorKind = "human" | "bot" | "agent";
 export type SeatIndex = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
-export type ReadySeatIndex = 0 | 1;
+export type ReadySeatIndex = SeatIndex;
 export type WorldPhase = "plaza" | "ready_complete";
 export type LandmarkId =
   | "central_tree"
@@ -111,7 +111,8 @@ export type WorldSnapshot = {
   townCount: number;
   readyCount: number;
   readyRequired: number;
-  readySeats: [string | null, string | null];
+  portalSeconds: number;
+  readySeats: (string | null)[];
   features: WorldFeatures;
   map: MapConfig;
   readyZone: ReadyZoneConfig;
@@ -482,7 +483,7 @@ export function releaseSeat(
 }
 
 export function allocateReadySeat(
-  readySeats: [string | null, string | null],
+  readySeats: (string | null)[],
   sessionId: string,
 ): ReadySeatIndex | null {
   for (let i = 0; i < readySeats.length; i++) {
@@ -500,11 +501,11 @@ export function allocateReadySeat(
 }
 
 export function releaseReadySeat(
-  readySeats: [string | null, string | null],
+  readySeats: (string | null)[],
   sessionId: string,
   hint?: ReadySeatIndex | null,
 ): boolean {
-  if (hint === 0 || hint === 1) {
+  if (hint != null && hint >= 0 && hint < readySeats.length) {
     if (readySeats[hint] === sessionId) {
       readySeats[hint] = null;
       return true;
@@ -708,7 +709,7 @@ export function stepPlayerPosition(x: number, y: number, dx: number, dy: number,
   return resolvePosition(x + dx * distance, y + dy * distance);
 }
 
-export function computeReadyState(readySeats: readonly [string | null, string | null]): {
+export function computeReadyState(readySeats: readonly (string | null)[]): {
   readyCount: number;
   phase: WorldPhase;
 } {
@@ -716,7 +717,7 @@ export function computeReadyState(readySeats: readonly [string | null, string | 
   for (const id of readySeats) {
     if (id !== null) readyCount += 1;
   }
-  const phase: WorldPhase = readyCount === READY_REQUIRED ? "ready_complete" : "plaza";
+  const phase: WorldPhase = readyCount >= READY_REQUIRED ? "ready_complete" : "plaza";
   return { readyCount, phase };
 }
 

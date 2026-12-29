@@ -28,7 +28,7 @@ namespace Pixelive
     /// <summary>
     /// 8-player Pixelive P02 UI built on UI Toolkit matching #12 UI spec:
     /// - 1920x1080 proportional scaling (Expand) with 48px safe area inset.
-    /// - Independent dual counters: Top-left "小镇 {n}/8" and bottom-center "北门席位 {r}/2 已到齐" (unsynced "—").
+    /// - Independent dual counters: Top-left "小镇 {n}/8" and bottom-center "雪球竞技场 {r}/8" (unsynced "—").
     /// - 8-player overhead nickname avoidance (Self > Interaction > Distance > StableId), 3 rows + left/right leader lines + "+N" expandable list.
     /// - Top-right audio mute button with vector icon + text (zero emoji tofu) and WebGL first-gesture capture.
     /// - Landmark interaction prompt (nearest target, actual key [E], anti-double-click, auto-hide on leave) & dismissible card.
@@ -172,7 +172,7 @@ namespace Pixelive
         private bool lastTargetReadyOnClick;
 
         public bool IsImeComposing => isImeComposing || Time.unscaledTime < imeCommitCooldownUntil;
-        public bool IsTextInputFocused => isNicknameFocused || IsImeComposing;
+        public bool IsTextInputFocused => isNicknameFocused || talking || IsImeComposing;
         public bool IsModalVisible => isModalVisible;
         public bool IsLandmarkCardOpen => isLandmarkCardOpen;
         public bool HasBundledCjkFont => hasCjkFont;
@@ -225,7 +225,12 @@ namespace Pixelive
             root.RegisterCallback<KeyDownEvent>(_ => OnUserGestureDetected?.Invoke(), TrickleDown.TrickleDown);
 
             // 1. WorldUI layers (strict z-order: leader lines -> nickname labels -> +N badges)
-            worldUiLayer = CreateFullLayer(PickingMode.Ignore);
+            worldUiLayer = CreateFullLayer(PickingMode.Position);
+            worldUiLayer.RegisterCallback<PointerDownEvent>(e =>
+            {
+                if (e.button == 0 && e.target == worldUiLayer && !isModalVisible)
+                    OnTownClick?.Invoke(e.position);
+            });
             ApplyFont(worldUiLayer);
             worldLeaderLayer = CreateFullLayer(PickingMode.Ignore);
             worldLabelLayer = CreateFullLayer(PickingMode.Ignore);
@@ -806,7 +811,7 @@ namespace Pixelive
             statusRow.style.paddingRight = 16f;
             ApplyPanelBorder(statusRow, NightBluePanel, CreamWhite, 2f, 10f);
 
-            statusLineLabel = new Label("北门席位 —/2 · 状态同步中");
+            statusLineLabel = new Label("雪球竞技场 —/8 · 状态同步中");
             statusLineLabel.style.fontSize = BodyFontSize;
             statusLineLabel.style.color = CreamWhite;
             statusLineLabel.style.unityTextAlign = TextAnchor.MiddleCenter;
@@ -825,7 +830,11 @@ namespace Pixelive
             readyButton.style.position = Position.Absolute;
             readyButton.style.left = (SafeContentWidth - 380f) * 0.5f;
             readyButton.style.bottom = 48f - SafeInset;
-            townScreen.Add(readyButton);
+            readyButton.style.display = DisplayStyle.None;
+            statusRow.style.display = DisplayStyle.None;
+            townScreen.Add(snowPanel);
+            BuildAgentTalk();
+            DrawSnow();
 
             safeFrame.Add(townScreen);
         }
@@ -1011,6 +1020,7 @@ namespace Pixelive
 
         public void ClearWorldNicknames()
         {
+            foreach (var bubble in speech.Values) bubble.label.style.display = DisplayStyle.None;
             foreach (var lbl in nicknameLabels.Values)
             {
                 lbl.RemoveFromHierarchy();
@@ -1052,11 +1062,14 @@ namespace Pixelive
                 return;
             }
 
-            // Copy inputs into reusable buffer and mark hovered/focused item as expanded so full name displays cleanly.
+            // Cull before the layout solver clamps anchors into the HUD safe area.
+            Rect safeBounds = ComputeWorldUiSafeBounds();
             nicknameInputsBuffer.Clear();
             for (int i = 0; i < rawInputs.Count; i++)
             {
                 var item = rawInputs[i];
+                if (!item.IsSelf && (!safeBounds.Contains(item.AnchorPanelPos) ||
+                    item.AnchorPanelPos.y < safeBounds.yMin + PixeliveNicknameLayoutSolver.LabelHeight)) continue;
                 if (item.PlayerId == expandedNicknamePlayerId)
                 {
                     item.IsExpandedByUser = true;
@@ -1068,16 +1081,16 @@ namespace Pixelive
             hudExclusionScratch.Clear();
             AddExclusionIfVisible(roomBar);
             AddExclusionIfVisible(soundButton);
+            AddExclusionIfVisible(chatBox);
             AddExclusionIfVisible(statusRow);
             AddExclusionIfVisible(readyButton);
             AddExclusionIfVisible(landmarkPromptButton);
             AddExclusionIfVisible(landmarkCard);
             AddExclusionIfVisible(toastBanner);
 
-            Rect safeBounds = ComputeWorldUiSafeBounds();
-
             nicknameSolver.Solve(nicknameInputsBuffer, hudExclusionScratch, safeBounds, fontGlyphChecker);
 
+            PositionSpeech(safeBounds);
             // 1. Place visible labels
             activeNicknameIds.Clear();
             int leaderIndex = 0;
@@ -1097,6 +1110,8 @@ namespace Pixelive
 
                 lbl.text = placed.DisplayText;
                 lbl.tooltip = placed.Input.FullName ?? string.Empty;
+                if (id == speechTarget) lbl.style.backgroundColor = (Color)new Color32(35, 88, 102, 255);
+                else lbl.style.backgroundColor = (Color)new Color32(11, 28, 54, 222);
                 lbl.style.left = placed.PanelRect.x;
                 lbl.style.top = placed.PanelRect.y;
                 lbl.style.width = placed.PanelRect.width;
@@ -1107,19 +1122,19 @@ namespace Pixelive
                     : (placed.Input.ActorKind == PixeliveActorKinds.Bot
                         ? BotTint
                         : (placed.Input.ActorKind == PixeliveActorKinds.Agent ? AgentTint : CreamWhite));
-                Color borderColor = placed.Input.IsSelf
-                    ? Gold
-                    : (placed.Input.IsReadySeated ? SuccessTint : new Color(255f / 255f, 240f / 255f, 203f / 255f, 0.35f));
+                Color borderColor = placed.Input.IsReadySeated ? SuccessTint
+                    : placed.Input.IsSelf ? Gold : new Color(255f / 255f, 240f / 255f, 203f / 255f, 0.35f);
 
                 lbl.style.color = textColor;
+                if (id == speechTarget) borderColor = Gold;
                 lbl.style.borderTopColor = borderColor;
                 lbl.style.borderRightColor = borderColor;
                 lbl.style.borderBottomColor = borderColor;
                 lbl.style.borderLeftColor = borderColor;
 
-                // Only allow pointer/focus capture when truncated so non-truncated labels never block clicks.
+                // Other players can be addressed by clicking their name.
                 bool interactiveExpand = placed.IsTruncated || placed.Input.PlayerId == expandedNicknamePlayerId;
-                lbl.pickingMode = interactiveExpand ? PickingMode.Position : PickingMode.Ignore;
+                lbl.pickingMode = interactiveExpand || !placed.Input.IsSelf ? PickingMode.Position : PickingMode.Ignore;
                 lbl.focusable = interactiveExpand;
 
                 if (placed.HasLeaderLine)
@@ -1224,6 +1239,9 @@ namespace Pixelive
             lbl.style.borderBottomRightRadius = 6f;
             ApplyFont(lbl);
 
+            lbl.RegisterCallback<PointerDownEvent>(e => {
+                if (e.button == 0 && !isModalVisible) OnNameClick?.Invoke(playerId);
+            });
             lbl.RegisterCallback<PointerEnterEvent>(_ => expandedNicknamePlayerId = playerId);
             lbl.RegisterCallback<PointerLeaveEvent>(_ =>
             {
@@ -1435,7 +1453,7 @@ namespace Pixelive
         public void ResetTownHudDisconnected()
         {
             roomBarLabel.text = "小镇 —/8 · 连接已中断";
-            statusLineLabel.text = "北门席位 —/2 · 连接已中断";
+            statusLineLabel.text = "雪球竞技场 —/8 · 连接已中断";
             statusLineLabel.style.color = ErrorTint;
             lastTargetReadyOnClick = false;
             readyButton.text = "连接已中断";
@@ -1619,6 +1637,363 @@ namespace Pixelive
             checkBadge.style.display = selected ? DisplayStyle.Flex : DisplayStyle.None;
         }
 
+        [Serializable] private class AgentLine { public string from, text, name, channel, target; }
+        public event Action<string, string> OnAgentTalk;
+        public event Action<string> OnNameClick;
+        public event Action<Vector2> OnTownClick;
+        private string speechTarget = "";
+        private Button clearTarget;
+        private Label chatHeading;
+        public void ChooseSpeaker(string id, string name)
+        {
+            speechTarget = id;
+            chatHeading.text = "大厅   ·   对 " + name + " 说";
+            clearTarget.style.display = DisplayStyle.Flex;
+            BlurChat();
+        }
+        public void CancelSpeaker(string departed = null)
+        {
+            if (departed != null && departed != speechTarget) return;
+            speechTarget = "";
+            chatHeading.text = "大厅";
+            clearTarget.style.display = DisplayStyle.None;
+            if (departed != null)
+            {
+                ClearChatDraft();
+                ShowToast("对方已离开小镇");
+            }
+        }
+        private void ClearChatDraft()
+        {
+            // A focused TextField can retain a caret beyond the cleared string.
+            chatInput.SelectRange(0, 0);
+            chatInput.SetValueWithoutNotify("");
+        }
+
+        public void BlurChat()
+        {
+            if (chatInput == null || !talking) return;
+            talking = false;
+            chatInput.Blur();
+        }
+
+        private const int HallHistoryLimit = 200;
+        private bool talking;
+        private VisualElement chatBox;
+        private ScrollView hallHistory;
+        private TextField chatInput;
+        private readonly Dictionary<string, (Label label, float until)> speech = new Dictionary<string, (Label, float)>();
+        private readonly List<string> expiredSpeech = new List<string>();
+        private readonly List<Rect> bubbles = new List<Rect>();
+
+        public void ResetChat()
+        {
+            if (chatInput == null) return;
+            CancelSpeaker();
+            hallHistory.Clear();
+            hallHistory.scrollOffset = Vector2.zero;
+            foreach (var bubble in speech.Values) bubble.label.RemoveFromHierarchy();
+            speech.Clear();
+            BlurChat();
+            ClearChatDraft();
+        }
+
+        private void AddHallLine(string text)
+        {
+            var bar = hallHistory.verticalScroller;
+            bool follow = bar.highValue - bar.value <= 6f;
+            var line = new Label(text) { enableRichText = false };
+            line.style.whiteSpace = WhiteSpace.Normal;
+            line.style.fontSize = 21;
+            line.style.color = CreamWhite;
+            line.style.flexShrink = 0;
+            line.style.marginTop = line.style.marginBottom = 0;
+            line.style.paddingTop = line.style.paddingBottom = 0;
+            ApplyFont(line);
+            if (hallHistory.childCount >= HallHistoryLimit)
+            {
+                var first = hallHistory[0];
+                float height = first.resolvedStyle.height + first.resolvedStyle.marginTop + first.resolvedStyle.marginBottom;
+                first.RemoveFromHierarchy();
+                if (!follow && !float.IsNaN(height)) bar.value = Mathf.Max(0, bar.value - height);
+            }
+            hallHistory.Add(line);
+            // Scroll only after layout knows the height of wrapped messages.
+            if (follow) hallHistory.schedule.Execute(() => {
+                if (line.parent != null) bar.value = bar.highValue;
+            }).StartingIn(50);
+        }
+
+        private void BuildAgentTalk()
+        {
+            chatBox = new VisualElement();
+            chatBox.style.position = Position.Absolute;
+            chatBox.style.left = 0;
+            chatBox.style.bottom = 8;
+            chatBox.style.width = 486;
+            chatBox.style.paddingLeft = chatBox.style.paddingRight = 12;
+            chatBox.style.paddingTop = chatBox.style.paddingBottom = 12;
+            ApplyPanelBorder(chatBox, NightBluePanel, Gold, 2, 10);
+            chatBox.style.height = 280;
+            var heading = new VisualElement();
+            heading.style.flexDirection = FlexDirection.Row;
+            heading.style.height = 38;
+            var header = chatHeading = new Label("大厅") { enableRichText = false };
+            header.style.flexGrow = 1;
+            header.style.overflow = Overflow.Hidden;
+            header.style.textOverflow = TextOverflow.Ellipsis;
+            header.style.fontSize = 23;
+            header.style.color = Gold;
+            ApplyFont(header);
+            heading.Add(header);
+            clearTarget = CreateStyledButton("取消", false, 76, 36, () => CancelSpeaker());
+            clearTarget.style.fontSize = 19;
+            clearTarget.style.display = DisplayStyle.None;
+            heading.Add(clearTarget);
+            chatBox.Add(heading);
+            hallHistory = new ScrollView(ScrollViewMode.Vertical);
+            hallHistory.verticalScrollerVisibility = ScrollerVisibility.Auto;
+            hallHistory.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
+            hallHistory.style.flexGrow = 1;
+            hallHistory.style.flexBasis = 0;
+            hallHistory.style.minHeight = 0;
+            hallHistory.style.marginTop = hallHistory.style.marginBottom = 6;
+            chatBox.Add(hallHistory);
+            var row = new VisualElement();
+            row.style.flexShrink = 0;
+            row.style.flexDirection = FlexDirection.Row;
+            chatInput = new TextField { maxLength = 60, tabIndex = -1 };
+            chatInput.style.width = 344;
+            chatInput.style.fontSize = 23;
+            ApplyFont(chatInput);
+            var input = chatInput.Q(className: TextField.inputUssClassName);
+            if (input != null) { ApplyFont(input); input.style.color = NightBlue; input.style.backgroundColor = CreamWhite; }
+            // Let the native text editor handle caret placement, typing and IME.
+            var editor = chatInput.Q<TextElement>();
+            if (editor != null) ApplyFont(editor);
+            root.RegisterCallback<PointerDownEvent>(e => {
+                if (e.target is VisualElement target && target != chatInput && !chatInput.Contains(target))
+                    BlurChat();
+            }, TrickleDown.TrickleDown);
+            chatInput.RegisterCallback<FocusInEvent>(_ => talking = true);
+            chatInput.RegisterCallback<FocusOutEvent>(e => {
+                var next = e.relatedTarget as VisualElement;
+                if (next != chatInput && (next == null || !chatInput.Contains(next))) talking = false;
+            });
+            void SendLine()
+            {
+                var text = chatInput.value?.Trim();
+                if (string.IsNullOrEmpty(text) || IsImeComposing) return;
+                OnAgentTalk?.Invoke(speechTarget, text);
+                ClearChatDraft();
+            }
+            // Handle Return before the single-line TextField can finish editing.
+            row.RegisterCallback<NavigationSubmitEvent>(e => {
+                if (talking) e.StopPropagation();
+            }, TrickleDown.TrickleDown);
+            row.RegisterCallback<KeyDownEvent>(e => {
+                if (!talking) return;
+                if (e.keyCode == KeyCode.Escape && !IsImeComposing)
+                {
+                    CancelSpeaker();
+                    BlurChat();
+                    e.StopPropagation();
+                }
+                if (e.keyCode != KeyCode.Return && e.keyCode != KeyCode.KeypadEnter) return;
+                e.StopPropagation();
+                if (!IsImeComposing) SendLine();
+            }, TrickleDown.TrickleDown);
+            row.Add(chatInput);
+            var send = CreateStyledButton("发送", true, 106, 54, SendLine);
+            send.style.fontSize = 22;
+            row.Add(send);
+            chatBox.Add(row);
+            townScreen.Add(chatBox);
+        }
+
+        public void ReceiveAgentTalk(string json, string self)
+        {
+            var line = JsonUtility.FromJson<AgentLine>(json);
+            if (line == null || string.IsNullOrEmpty(line.text)) return;
+            if (line.channel == "system") { ShowToast(line.text); return; }
+            if (line.channel != "hall" || string.IsNullOrEmpty(line.from)) return;
+            string prefix = string.IsNullOrEmpty(line.target) ? (line.from == self ? "我" : line.name)
+                : $"{line.name} 对 {line.target} 说";
+            AddHallLine(prefix + "：" + line.text);
+            if (!speech.TryGetValue(line.from, out var old))
+            {
+                var label = new Label { enableRichText = false, pickingMode = PickingMode.Ignore };
+                label.style.position = Position.Absolute;
+                label.style.fontSize = 22;
+                label.style.unityTextAlign = TextAnchor.MiddleCenter;
+                label.style.paddingLeft = label.style.paddingRight = 10;
+                label.style.whiteSpace = WhiteSpace.NoWrap;
+                label.style.overflow = Overflow.Hidden;
+                label.style.textOverflow = TextOverflow.Ellipsis;
+                ApplyFont(label);
+                worldUiLayer.Add(label);
+                old = (label,0);
+            }
+            old.label.text = line.text;
+            old.label.style.color = NightBlue;
+            ApplyPanelBorder(old.label, CreamWhite, Gold, 3, 12);
+            speech[line.from] = (old.label,Time.unscaledTime+5f);
+        }
+
+        private void PositionSpeech(Rect bounds)
+        {
+            if (speech.Count == 0) return;
+            expiredSpeech.Clear();
+            bubbles.Clear();
+            foreach (var pair in speech)
+            {
+                pair.Value.label.style.display = DisplayStyle.None;
+                if (pair.Value.until <= Time.unscaledTime) expiredSpeech.Add(pair.Key);
+            }
+            foreach (var key in expiredSpeech)
+            {
+                speech[key].label.RemoveFromHierarchy();
+                speech.Remove(key);
+            }
+            foreach (var placed in nicknameSolver.Placed)
+            {
+                if (!speech.TryGetValue(placed.Input.PlayerId, out var item)) continue;
+                var label = item.label;
+                float width = Mathf.Clamp(label.text.Length * 23 + 34, 90, 440);
+                var box = new Rect(Mathf.Clamp(placed.PanelRect.center.x-width/2, bounds.xMin, bounds.xMax-width),
+                    placed.PanelRect.yMin-56, width, 48);
+                for (int i=0; i<6; ++i)
+                {
+                    bool blocked = false;
+                    foreach (var r in bubbles) if (r.Overlaps(box)) blocked=true;
+                    foreach (var r in hudExclusionScratch) if (r.Overlaps(box)) blocked=true;
+                    foreach (var other in nicknameSolver.Placed) if (other.PanelRect.Overlaps(box)) blocked=true;
+                    if (!blocked) break;
+                    box.y -= 54;
+                }
+                if (box.y < bounds.yMin) continue;
+                bubbles.Add(box);
+                label.style.left = box.x;
+                label.style.top = box.y;
+                label.style.width = width;
+                label.style.height = box.height;
+                label.style.display = DisplayStyle.Flex;
+            }
+        }
+
+        [Serializable] private class SnowGuest { public string id, name; }
+        [Serializable] private class SnowInfo
+        {
+            public string state, inviter;
+            public bool leader;
+            public string[] members;
+            public SnowGuest[] available;
+        }
+        public event Action<string> OnSnow;
+        private readonly VisualElement snowPanel = new VisualElement();
+        private SnowInfo snow = new SnowInfo();
+        private bool atGate;
+        private int guestIndex;
+        private string snowJson;
+
+        public void SnowZone(bool inside)
+        {
+            if (inside == atGate) return;
+            atGate = inside;
+            DrawSnow();
+        }
+
+        public void SnowState(string json)
+        {
+            if (snowJson == json) return;
+            snowJson = json;
+            snow = JsonUtility.FromJson<SnowInfo>(json);
+            guestIndex = 0;
+            DrawSnow();
+        }
+
+        private void DrawSnow()
+        {
+            var panel = snowPanel;
+            panel.Clear();
+            bool select = string.IsNullOrEmpty(snow.state);
+            panel.style.display = select && !atGate ? DisplayStyle.None : DisplayStyle.Flex;
+            panel.style.position = Position.Absolute;
+            panel.style.bottom = 36 - SafeInset;
+            panel.style.width = 800;
+            panel.style.left = (SafeContentWidth - 800) / 2;
+            panel.style.alignItems = Align.Center;
+            panel.style.paddingTop = 14;
+            panel.style.paddingBottom = 20;
+            ApplyPanelBorder(panel, NightBluePanel, Gold, 4, 14);
+            void Caption(string text, int size, Color color)
+            {
+                var label = new Label(text);
+                label.enableRichText = false;
+                label.style.fontSize = size;
+                label.style.color = color;
+                label.style.maxWidth = 750;
+                label.style.overflow = Overflow.Hidden;
+                label.style.marginBottom = 8;
+                ApplyFont(label);
+                panel.Add(label);
+            }
+            var row = new VisualElement();
+            row.style.flexDirection = FlexDirection.Row;
+            void Add(string text, string command, bool primary = false, int width = 212)
+            {
+                var button = CreateStyledButton(text, primary, width, 68, () =>
+                {
+                    OnUiClickFeedback?.Invoke();
+                    if (command == "next") { guestIndex++; DrawSnow(); }
+                    else OnSnow?.Invoke(command);
+                });
+                button.style.fontSize = 26;
+                button.style.marginLeft = button.style.marginRight = 8;
+                row.Add(button);
+            }
+            var names = snow.members ?? Array.Empty<string>();
+            if (select)
+            {
+                Caption("雪球竞技场", 34, Gold);
+                Caption("自由混战  ·  6 人个人赛          好友组队  ·  3 对 3", 24, CreamWhite);
+                Add("立即匹配", "ffa", true, 340);
+                Add("创建队伍", "create", false, 340);
+            }
+            else if (snow.state == "invite")
+            {
+                Caption(snow.inviter + " 邀请你参加雪球组队赛", 28, Gold);
+                Add("拒绝", "decline");
+                Add("接受邀请", "accept", true);
+            }
+            else if (snow.state == "party")
+            {
+                Caption($"组队竞技    {names.Length}/3    队长 · {names[0]}", 28, Gold);
+                Caption(string.Join("   /   ", names), 23, CreamWhite);
+                Add("退出队伍", "leave", false, 160);
+                if (snow.leader)
+                {
+                    if (snow.available != null && snow.available.Length > 0)
+                    {
+                        var guest = snow.available[guestIndex % snow.available.Length];
+                        Add("邀请 " + (guest.name.Length > 6 ? guest.name.Substring(0,6) + "…" : guest.name), "invite:" + guest.id, false, 270);
+                        if (snow.available.Length > 1) Add("换人", "next", false, 110);
+                    }
+                    else if (names.Length < 2) Caption("等待其他玩家进入小镇，至少 2 人可匹配", 22, CreamWhite);
+                    if (names.Length >= 2) Add("开始匹配", "start", true, 180);
+                }
+                else Caption("等待队长开始匹配", 22, CreamWhite);
+            }
+            else if (snow.state == "queue")
+            {
+                Caption((names.Length > 1 ? "组队竞技" : "随机混战") + "   ·   正在寻找对手", 28, Gold);
+                Caption("可在小镇自由活动，人数不足时由 AI 补位", 22, CreamWhite);
+                Add("取消匹配", "cancel");
+            }
+            else Caption("匹配成功，正在进入竞技场…", 28, Gold);
+            panel.Add(row);
+        }
+
         public void ApplyReadyHud(ReadyHudViewModel vm)
         {
             roomBarLabel.text = vm.RoomBarText;
@@ -1626,6 +2001,7 @@ namespace Pixelive
             statusLineLabel.style.color = vm.ShowReadyComplete ? SuccessTint : (vm.IsSyncing ? WarnTint : CreamWhite);
 
             lastTargetReadyOnClick = vm.TargetReadyOnClick;
+            readyButton.style.display = DisplayStyle.None;
             readyButton.text = vm.ReadyButtonText;
             readyButton.SetEnabled(vm.ReadyButtonEnabled && !isModalVisible);
             ApplyButtonStateColors(readyButton, primary: true, enabled: vm.ReadyButtonEnabled && !isModalVisible);
@@ -1667,11 +2043,41 @@ namespace Pixelive
             }
         }
 
+        // Disable only keyboard movement bindings in town, before UI Toolkit
+        // turns them into repeated focus changes. Keep native text and gamepad input.
+        private readonly List<int> townNavigationBindings = new List<int>();
+        private InputAction townNavigation;
+
+        private void SetTownKeyboardMode(bool inTown)
+        {
+            if (!inTown)
+            {
+                if (townNavigation == null) return;
+                foreach (int index in townNavigationBindings)
+                    townNavigation.RemoveBindingOverride(index);
+                townNavigationBindings.Clear();
+                townNavigation = null;
+                return;
+            }
+            if (townNavigation != null) return;
+            townNavigation = InputSystem.actions?.FindAction("UI/Navigate");
+            if (townNavigation == null) return;
+            for (int i = 0; i < townNavigation.bindings.Count; i++)
+            {
+                var binding = townNavigation.bindings[i];
+                if (binding.hasOverrides || binding.path == null ||
+                    !binding.path.StartsWith("<Keyboard>/", StringComparison.OrdinalIgnoreCase)) continue;
+                townNavigationBindings.Add(i);
+                townNavigation.ApplyBindingOverride(i, "");
+            }
+        }
+
         private void HandleStateChanged(PixeliveAppState prev, PixeliveAppState next)
         {
             bool showTitle = next == PixeliveAppState.Title;
             bool showRole = next == PixeliveAppState.RoleSelect || next == PixeliveAppState.Connecting;
             bool showTown = next == PixeliveAppState.InTown;
+            SetTownKeyboardMode(showTown);
 
             titleBackdrop.style.display = showTitle ? DisplayStyle.Flex : DisplayStyle.None;
             titleScreen.style.display = showTitle ? DisplayStyle.Flex : DisplayStyle.None;
@@ -1679,6 +2085,7 @@ namespace Pixelive
             roleSelectBackdrop.style.display = showRole ? DisplayStyle.Flex : DisplayStyle.None;
             roleSelectScreen.style.display = showRole ? DisplayStyle.Flex : DisplayStyle.None;
 
+            if (!showTown) ResetChat();
             townScreen.style.display = showTown ? DisplayStyle.Flex : DisplayStyle.None;
             worldUiLayer.style.display = showTown ? DisplayStyle.Flex : DisplayStyle.None;
             if (worldPopoverLayer != null) worldPopoverLayer.style.display = showTown ? DisplayStyle.Flex : DisplayStyle.None;
@@ -1821,6 +2228,7 @@ namespace Pixelive
 
         public void Dispose()
         {
+            SetTownKeyboardMode(false);
             ClearWorldNicknames();
             stateMachine.StateChanged -= HandleStateChanged;
             InputSystem.onDeviceChange -= OnDeviceChange;
