@@ -1,4 +1,6 @@
-# Pixelive
+<h1 align="center">
+  <img src="docs/brand/pixelive-moonlit-town.png" alt="Pixelive" width="480">
+</h1>
 
 Pixelive 是一款开源的多人像素生活游戏。你可以和朋友在圣诞树下碰面，也可以独自上线，约 AI 玩伴小雪一起散步、聊天或参加派对游戏。
 

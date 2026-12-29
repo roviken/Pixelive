@@ -175,3 +175,6 @@ LightingData.asset     binary
 
 # Keep existing documentation evidence screenshots as regular Git blobs
 docs/evidence/*.png     !lfs -filter -diff -merge binary
+
+# Keep the README logo directly available in source checkouts without Git LFS.
+docs/brand/pixelive-moonlit-town.png !lfs -filter -diff -merge binary

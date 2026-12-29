@@ -1,5 +1,9 @@
 # 素材清单
 
+## 项目标识
+
+[Pixelive 月光小镇 Logo](docs/brand/pixelive-moonlit-town.png) 由 Pixelive 项目使用 ImageGen 生成。基于项目自制的月光小镇方案，在字母 P 上加入两位并肩赏月的像素角色。未引用外部素材，未单独指定许可或署名要求。透明 PNG 仅用于 README，作为普通 Git 文件保存。
+
 ## Phase 01 基础资源与依赖
 
 场景沿用既有 Unity 模板和 URP 2D 设置，主题来自 Unity 内置资源，遵循 Unity 对应许可。Colyseus Unity SDK 通过 UPM 引用，遵循其 MIT 许可。占位三角标记与缺省回退图形由 `PixeliveWorld` 运行时按像素生成，随本仓库 MIT 许可提供。
