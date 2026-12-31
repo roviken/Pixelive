@@ -42,6 +42,8 @@ public sealed class PixeliveWorld : MonoBehaviour
         public PixeliveSpriteAnimator Animator;
         public Vector2 LastLogicalPos;
         public PixeliveFacing Facing = PixeliveFacing.SE;
+        public string Appearance;
+        public bool UsesLayeredLook;
     }
 
     private readonly Queue<Vector2> townRoute = new Queue<Vector2>();
@@ -76,6 +78,7 @@ public sealed class PixeliveWorld : MonoBehaviour
     private PixeliveEntryStateMachine stateMachine;
     private PixeliveArtCatalog artCatalog;
     private IPixeliveRoleVisualProvider visualProvider;
+    private PixeliveTailorComposer tailorComposer;
     private PixeliveUiController ui;
     private PixeliveAudioManager audioManager;
     private PixeliveSnowfallVfx snowfallVfx;
@@ -183,7 +186,7 @@ public sealed class PixeliveWorld : MonoBehaviour
 
         plazaConfig = PixelivePlazaConfig.CreateP02Candidate();
         stateMachine = new PixeliveEntryStateMachine();
-        stateMachine.SetInitialNickname("Guest" + UnityEngine.Random.Range(1000, 10000));
+        stateMachine.SetInitialNickname(string.Empty);
 
         diamondTileSprite = MakeDiamondSprite();
         blockSprite = MakeActorPlaceholderSprite();
@@ -193,6 +196,7 @@ public sealed class PixeliveWorld : MonoBehaviour
         TrackRuntimeSprite(markerTriangleSprite);
         artCatalog = Resources.Load<PixeliveArtCatalog>("PixeliveArtCatalog");
         visualProvider = new PixelivePlaceholderVisualProvider(blockSprite, artCatalog);
+        tailorComposer = new PixeliveTailorComposer();
 
         cam = Camera.main;
         if (cam != null)
@@ -841,7 +845,7 @@ public sealed class PixeliveWorld : MonoBehaviour
 
         try
         {
-            var options = PixeliveProtocol.BuildJoinOptions(nickname, roleId, PixeliveActorKinds.Human);
+            var options = PixeliveProtocol.BuildJoinOptions(nickname, roleId, PixeliveActorKinds.Human, stateMachine.CompactAppearance);
             var joined = await new Colyseus.Client(PixeliveProtocol.DefaultEndpoint)
                 .JoinOrCreate(PixeliveProtocol.RoomName, options);
 
@@ -1261,13 +1265,7 @@ public sealed class PixeliveWorld : MonoBehaviour
             view.SeatIndex = p.seatIndex;
             view.IsSelf = isSelf;
             view.IsReadySeated = p.ready && snapshot.ResolveReadySeatIndex(p) >= 0;
-
-            var visual = visualProvider.Resolve(p.roleId);
-            if (visual.SheetFrames == null && view.Body.sprite != visual.PlaceholderSprite)
-            {
-                view.Body.sprite = visual.PlaceholderSprite;
-            }
-            view.Body.color = visual.Tint;
+            view.Appearance = p.appearance;
 
             Vector2 logical = new Vector2(p.x, p.y);
             Vector2 delta = logical - view.LastLogicalPos;
@@ -1278,8 +1276,42 @@ public sealed class PixeliveWorld : MonoBehaviour
                 view.Facing = PixeliveCharacterAnimSpec.FromLogicalDelta(delta, view.Facing);
             }
             view.LastLogicalPos = logical;
-            view.Animator.SetFacing(view.Facing);
-            view.Animator.Play(isMoving ? PixeliveAnimClip.Walk : PixeliveAnimClip.Idle);
+
+            var visual = visualProvider.Resolve(p.roleId);
+            var outfit = PixeliveAppearanceCatalog.ResolveNetworkOutfit(p.roleId, p.appearance);
+            var look = tailorComposer != null
+                ? tailorComposer.Compose(p.roleId, outfit, view.Facing, 280f)
+                : null;
+            if (look != null && look.Sprite != null)
+            {
+                view.UsesLayeredLook = true;
+                view.Body.sprite = look.Sprite;
+                view.Body.color = Color.white;
+            }
+            else
+            {
+                view.UsesLayeredLook = false;
+                if (visual.SheetFrames == null && view.Body.sprite != visual.PlaceholderSprite)
+                {
+                    view.Body.sprite = visual.PlaceholderSprite;
+                }
+                view.Body.color = visual.Tint;
+            }
+
+            if (!view.UsesLayeredLook)
+            {
+                view.Animator.SetFacing(view.Facing);
+                view.Animator.Play(isMoving ? PixeliveAnimClip.Walk : PixeliveAnimClip.Idle);
+            }
+            else if (isMoving)
+            {
+                float bob = Mathf.Sin(Time.unscaledTime * 10f) * 0.03f;
+                view.Body.transform.localPosition = new Vector3(0f, bob, 0f);
+            }
+            else
+            {
+                view.Body.transform.localPosition = Vector3.zero;
+            }
 
             Vector3 worldPos = plazaConfig.Project(logical);
             view.Root.transform.position = worldPos;
@@ -1406,6 +1438,16 @@ public sealed class PixeliveWorld : MonoBehaviour
 
         var animator = root.AddComponent<PixeliveSpriteAnimator>();
         animator.Initialize(body, visual.SheetFrames);
+        var outfit = PixeliveAppearanceCatalog.ResolveNetworkOutfit(player.roleId, player.appearance);
+        var look = tailorComposer != null
+            ? tailorComposer.Compose(player.roleId, outfit, PixeliveFacing.SE, 280f)
+            : null;
+        bool layered = look != null && look.Sprite != null;
+        if (layered)
+        {
+            body.sprite = look.Sprite;
+            body.color = Color.white;
+        }
 
         // #11 Contact shadow on GroundDecal layer
         SpriteRenderer shadow = null;
@@ -1444,6 +1486,8 @@ public sealed class PixeliveWorld : MonoBehaviour
             SelfMarker = marker,
             Animator = animator,
             LastLogicalPos = new Vector2(player.x, player.y),
+            Appearance = player.appearance,
+            UsesLayeredLook = layered,
         };
     }
 
@@ -1743,6 +1787,7 @@ public sealed class PixeliveWorld : MonoBehaviour
         SafeLeave(room);
         room = null;
         ui?.Dispose();
+        tailorComposer?.Dispose();
         DisposeRuntimeAssets();
     }
 }

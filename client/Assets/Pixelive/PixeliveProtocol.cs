@@ -18,7 +18,7 @@ namespace Pixelive
 
         public static string DisplayName(string roleId)
         {
-            return Normalize(roleId) == Girl ? "薄荷斗篷" : "红帽背包";
+            return Normalize(roleId) == Girl ? "小莓" : "冬野";
         }
     }
 
@@ -73,6 +73,7 @@ namespace Pixelive
         public int seatIndex;
         public string roleId;
         public string actorKind;
+        public string appearance;
         public float x;
         public float y;
         public bool inReadyZone;
@@ -270,14 +271,18 @@ namespace Pixelive
         public static Dictionary<string, object> BuildJoinOptions(
             string name,
             string roleId,
-            string actorKind = PixeliveActorKinds.Human)
+            string actorKind = PixeliveActorKinds.Human,
+            string appearance = null)
         {
-            return new Dictionary<string, object>
+            var options = new Dictionary<string, object>
             {
                 { "name", name ?? string.Empty },
                 { "roleId", PixeliveRoles.Normalize(roleId) },
                 { "actorKind", PixeliveActorKinds.Normalize(actorKind) }
             };
+            if (!string.IsNullOrEmpty(appearance))
+                options["appearance"] = appearance;
+            return options;
         }
 
         public static Dictionary<string, object> BuildSetReadyPayload(bool ready)

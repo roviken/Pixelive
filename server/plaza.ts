@@ -88,6 +88,7 @@ export type PublicPlayer = {
   seatIndex: SeatIndex;
   roleId: RoleId;
   actorKind: ActorKind;
+  appearance: string;
   x: number;
   y: number;
   inReadyZone: boolean;
@@ -378,6 +379,52 @@ export function normalizeName(raw: unknown, id: string): string {
 
 export function normalizeRoleId(raw: unknown): RoleId {
   return raw === "girl" || raw === "boy" ? raw : "boy";
+}
+
+const DEFAULT_APPEARANCE: Record<RoleId, string> = {
+  boy: "0.0.0.-.-.-.0.-.0.0",
+  girl: "1.3.1.0.-.-.0.-.0.-",
+};
+
+function parseSlotToken(raw: string, allowEmpty: boolean, fallback: number): number {
+  if (raw === "-" || raw === "") return allowEmpty ? -1 : fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 0 || value > 5) return fallback;
+  return value;
+}
+
+export function defaultAppearance(roleId: RoleId): string {
+  return DEFAULT_APPEARANCE[roleId];
+}
+
+export function normalizeAppearance(roleIdRaw: unknown, appearanceRaw: unknown): { roleId: RoleId; appearance: string } {
+  const roleId = normalizeRoleId(roleIdRaw);
+  if (typeof appearanceRaw !== "string" || appearanceRaw.length === 0 || appearanceRaw.length > 48) {
+    return { roleId, appearance: defaultAppearance(roleId) };
+  }
+  const parts = appearanceRaw.split(".");
+  if (parts.length < 10) {
+    return { roleId, appearance: defaultAppearance(roleId) };
+  }
+  const character = roleId === "girl" ? 1 : 0;
+  if ((parts[0] === "1" ? 1 : 0) !== character) {
+    return { roleId, appearance: defaultAppearance(roleId) };
+  }
+  const defaults = defaultAppearance(roleId).split(".");
+  const hair = parseSlotToken(parts[1], false, Number(defaults[1]));
+  const colorRaw = Number(parts[2]);
+  const color = Number.isInteger(colorRaw) && colorRaw >= 0 && colorRaw <= 6 ? colorRaw : Number(defaults[2]);
+  const hat = parseSlotToken(parts[3], true, -1);
+  const pin = parseSlotToken(parts[4], true, -1);
+  const glass = parseSlotToken(parts[5], true, -1);
+  const coat = parseSlotToken(parts[6], true, Number(defaults[6]));
+  const bag = parseSlotToken(parts[7], true, -1);
+  const shoe = parseSlotToken(parts[8], true, Number(defaults[8]));
+  const scarf = parseSlotToken(parts[9], true, -1);
+  return {
+    roleId,
+    appearance: [character, hair, color, hat < 0 ? "-" : hat, pin < 0 ? "-" : pin, glass < 0 ? "-" : glass, coat < 0 ? "-" : coat, bag < 0 ? "-" : bag, shoe < 0 ? "-" : shoe, scarf < 0 ? "-" : scarf].join("."),
+  };
 }
 
 export function normalizeActorKind(raw: unknown): ActorKind {
@@ -728,6 +775,7 @@ export function toPublicPlayer(p: PlayerState): PublicPlayer {
     seatIndex: p.seatIndex,
     roleId: p.roleId,
     actorKind: p.actorKind,
+    appearance: p.appearance,
     x: roundCoord(p.x),
     y: roundCoord(p.y),
     inReadyZone: p.inReadyZone,

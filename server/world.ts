@@ -22,6 +22,7 @@ import {
   isSetReadyPayload,
   normalizeActorKind,
   normalizeName,
+  normalizeAppearance,
   normalizeRoleId,
   parseMoveInput,
   pickSpawnPoint,
@@ -42,6 +43,7 @@ type JoinOptions = {
   name?: unknown;
   roleId?: unknown;
   actorKind?: unknown;
+  appearance?: unknown;
 };
 
 class World extends Room {
@@ -211,12 +213,14 @@ class World extends Room {
 
     const rawSpawn = pickSpawnPoint(seatIndex, this.players.values());
     const spawn = resolvePosition(rawSpawn.x, rawSpawn.y);
+    const fitted = normalizeAppearance(options?.roleId, options?.appearance);
     const player: PlayerState = {
       id,
       name: normalizeName(options?.name, id),
       seatIndex,
-      roleId: normalizeRoleId(options?.roleId),
+      roleId: fitted.roleId,
       actorKind: normalizeActorKind(options?.actorKind),
+      appearance: fitted.appearance,
       x: spawn.x,
       y: spawn.y,
       inReadyZone: isInReadyZone(spawn.x, spawn.y),

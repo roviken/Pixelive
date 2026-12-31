@@ -132,6 +132,9 @@ namespace Pixelive
         private TextField nicknameField;
         private Label nicknameHintLabel;
         private Button joinButton;
+        private PixeliveTailorShopView tailorShop;
+        private PixeliveTailorComposer tailorComposer;
+        private PixeliveTailorCard tailorCard;
 
         // InTown HUD
         private VisualElement townScreen;
@@ -285,7 +288,7 @@ namespace Pixelive
             HandleStateChanged(this.stateMachine.State, this.stateMachine.State);
         }
 
-        private void ApplyFont(VisualElement el)
+        public void ApplyFont(VisualElement el)
         {
             if (el == null || !hasCjkFont) return;
             el.style.unityFontDefinition = cjkFontDef;
@@ -449,69 +452,53 @@ namespace Pixelive
 
         private void BuildRoleSelectScreen()
         {
-            roleSelectScreen = CreateSafeLayer(PickingMode.Ignore);
-            roleSelectScreen.style.backgroundColor = Color.clear;
-            roleSelectScreen.style.justifyContent = Justify.Center;
-            roleSelectScreen.style.alignItems = Align.Center;
+            tailorComposer = new PixeliveTailorComposer();
+            tailorCard = PixeliveTailorSave.Load();
+            stateMachine.ApplyTailorCard(tailorCard);
 
-            rolePanel = new VisualElement();
-            rolePanel.style.width = 960f;
-            rolePanel.style.height = 880f;
-            rolePanel.style.position = Position.Relative;
-            rolePanel.pickingMode = PickingMode.Position;
-            ApplyPanelBorder(rolePanel, NightBluePanel, Gold, 4f, 16f);
-            roleSelectScreen.Add(rolePanel);
+            roleSelectScreen = CreateFullLayer(PickingMode.Position);
+            roleSelectScreen.style.backgroundColor = new Color(16f / 255f, 19f / 255f, 41f / 255f, 1f);
+            roleSelectBackdrop.style.backgroundColor = new Color(16f / 255f, 19f / 255f, 41f / 255f, 1f);
+            roleSelectBackdrop.pickingMode = PickingMode.Ignore;
 
-            backButton = CreateStyledButton("←", primary: false, 72f, 72f, () =>
+            tailorShop = new PixeliveTailorShopView(
+                tailorComposer,
+                ApplyFont,
+                ApplyPanelBorder,
+                () => OnUiClickFeedback?.Invoke());
+            tailorShop.Root.style.position = Position.Absolute;
+            tailorShop.Root.style.left = 0f;
+            tailorShop.Root.style.top = 0f;
+            tailorShop.Root.style.right = 0f;
+            tailorShop.Root.style.bottom = 0f;
+            tailorShop.Bind(tailorCard, openCardIfSaved: true);
+            tailorShop.BackRequested += () =>
             {
                 if (stateMachine.IsBusy) return;
                 OnUiClickFeedback?.Invoke();
                 stateMachine.GoToTitle();
-            });
-            backButton.style.position = Position.Absolute;
-            backButton.style.left = 32f;
-            backButton.style.top = 32f;
-            rolePanel.Add(backButton);
+            };
+            tailorShop.JoinRequested += () =>
+            {
+                OnUserGestureDetected?.Invoke();
+                TrySubmitJoin();
+            };
+            tailorShop.CardChanged += SyncTailorCardToState;
+            roleSelectScreen.Add(tailorShop.Root);
 
-            var header = new Label("选择角色与昵称");
-            header.style.position = Position.Absolute;
-            header.style.left = 144f;
-            header.style.top = 44f;
-            header.style.width = 672f;
-            header.style.fontSize = TitleFontSize;
-            header.style.color = CreamWhite;
-            header.style.unityFontStyleAndWeight = FontStyle.Bold;
-            header.style.unityTextAlign = TextAnchor.MiddleCenter;
-            ApplyFont(header);
-            rolePanel.Add(header);
+            nicknameField = tailorShop.NicknameField;
+            nicknameHintLabel = tailorShop.HintLabel;
+            joinButton = tailorShop.JoinButton;
+            backButton = tailorShop.BackButton;
+            WireNicknameField();
+            RestyleTailorNicknameField();
+            root.Add(roleSelectScreen);
+        }
 
-            boyCard = BuildRoleCard(
-                PixeliveRoles.Boy,
-                PixelivePlaceholderVisualProvider.BoyAccent,
-                "红帽背包",
-                "BOY",
-                144f,
-                136f,
-                out boyCheck);
-            girlCard = BuildRoleCard(
-                PixeliveRoles.Girl,
-                PixelivePlaceholderVisualProvider.GirlAccent,
-                "薄荷斗篷",
-                "GIRL",
-                496f,
-                136f,
-                out girlCheck);
-            rolePanel.Add(boyCard);
-            rolePanel.Add(girlCard);
-
-            // DO NOT set maxLength to avoid truncating IME composition!
-            nicknameField = new TextField();
+        private void WireNicknameField()
+        {
+            if (nicknameField == null) return;
             nicknameField.value = stateMachine.Nickname;
-            nicknameField.style.position = Position.Absolute;
-            nicknameField.style.left = 144f;
-            nicknameField.style.top = 528f;
-            nicknameField.style.width = 672f;
-            nicknameField.style.height = 80f;
             nicknameField.style.fontSize = BodyFontSize;
             nicknameField.style.color = DarkButtonText;
             ApplyFont(nicknameField);
@@ -522,20 +509,6 @@ namespace Pixelive
                 textInput.style.backgroundColor = CreamWhite;
                 textInput.style.color = DarkButtonText;
                 textInput.style.fontSize = BodyFontSize;
-                textInput.style.borderTopWidth = 3f;
-                textInput.style.borderRightWidth = 3f;
-                textInput.style.borderBottomWidth = 3f;
-                textInput.style.borderLeftWidth = 3f;
-                textInput.style.borderTopColor = Gold;
-                textInput.style.borderRightColor = Gold;
-                textInput.style.borderBottomColor = Gold;
-                textInput.style.borderLeftColor = Gold;
-                textInput.style.borderTopLeftRadius = 10f;
-                textInput.style.borderTopRightRadius = 10f;
-                textInput.style.borderBottomLeftRadius = 10f;
-                textInput.style.borderBottomRightRadius = 10f;
-                textInput.style.paddingLeft = 18f;
-                textInput.style.paddingRight = 18f;
             }
             var textElem = nicknameField.Q<TextElement>();
             if (textElem != null) ApplyFont(textElem);
@@ -549,39 +522,35 @@ namespace Pixelive
             nicknameField.RegisterValueChangedCallback(evt =>
             {
                 stateMachine.SetNickname(evt.newValue);
+                if (tailorCard != null) tailorCard.Nickname = evt.newValue;
                 if (!isImeComposing)
                 {
                     UpdateNicknameHint(evt.newValue, forceShowError: false);
                 }
             });
             nicknameField.RegisterCallback<KeyDownEvent>(OnNicknameKeyDown, TrickleDown.TrickleDown);
-            rolePanel.Add(nicknameField);
+        }
 
-            nicknameHintLabel = new Label("输入昵称（支持中文、英文、数字、_、-，最多 12 个字符）");
-            nicknameHintLabel.style.position = Position.Absolute;
-            nicknameHintLabel.style.left = 144f;
-            nicknameHintLabel.style.top = 616f;
-            nicknameHintLabel.style.width = 672f;
-            nicknameHintLabel.style.height = 72f;
-            nicknameHintLabel.style.fontSize = BodyFontSize;
-            nicknameHintLabel.style.color = CreamWhite;
-            nicknameHintLabel.style.unityTextAlign = TextAnchor.MiddleCenter;
-            nicknameHintLabel.style.whiteSpace = WhiteSpace.Normal;
-            ApplyFont(nicknameHintLabel);
-            rolePanel.Add(nicknameHintLabel);
-
-            joinButton = CreateStyledButton("进入小镇", primary: true, 480f, 96f, () =>
+        private void RestyleTailorNicknameField()
+        {
+            if (nicknameField == null) return;
+            nicknameField.style.fontSize = 15f;
+            nicknameField.style.color = CreamWhite;
+            var textInput = nicknameField.Q(className: TextField.inputUssClassName);
+            if (textInput != null)
             {
-                OnUserGestureDetected?.Invoke();
-                OnUiClickFeedback?.Invoke();
-                TrySubmitJoin();
-            });
-            joinButton.style.position = Position.Absolute;
-            joinButton.style.left = 240f;
-            joinButton.style.top = 728f;
-            rolePanel.Add(joinButton);
+                ApplyFont(textInput);
+                textInput.style.backgroundColor = new Color(11f / 255f, 14f / 255f, 33f / 255f, 0.72f);
+                textInput.style.color = CreamWhite;
+                textInput.style.fontSize = 15f;
+            }
+        }
 
-            safeFrame.Add(roleSelectScreen);
+        private void SyncTailorCardToState()
+        {
+            if (tailorShop == null) return;
+            tailorCard = PixeliveAppearanceCatalog.SanitizeCard(tailorShop.CurrentCard);
+            stateMachine.ApplyTailorCard(tailorCard);
         }
 
         private Button BuildRoleCard(
@@ -958,6 +927,7 @@ namespace Pixelive
             {
                 toastBanner.style.display = DisplayStyle.None;
             }
+            tailorShop?.TickToast();
         }
 
         public void ApplyLandmarkPrompt(LandmarkPromptViewModel vm)
@@ -1526,6 +1496,13 @@ namespace Pixelive
                 return;
             }
             stateMachine.SetNickname(check.Trimmed);
+            SyncTailorCardToState();
+            if (tailorCard != null)
+            {
+                tailorCard.Nickname = check.Trimmed;
+                PixeliveTailorSave.Save(tailorCard);
+                stateMachine.ApplyTailorCard(tailorCard);
+            }
             OnJoinRequested?.Invoke(check.Trimmed, stateMachine.SelectedRoleId);
         }
 
@@ -1616,6 +1593,8 @@ namespace Pixelive
 
         private void RefreshRoleCards()
         {
+            tailorShop?.Refresh();
+            if (boyCard == null || girlCard == null || boyCheck == null || girlCheck == null) return;
             bool boySelected = stateMachine.SelectedRoleId == PixeliveRoles.Boy;
             ApplyCardSelection(boyCard, boyCheck, boySelected);
             ApplyCardSelection(girlCard, girlCheck, !boySelected);
@@ -2012,13 +1991,14 @@ namespace Pixelive
         {
             joinButton.SetEnabled(!busy);
             ApplyButtonStateColors(joinButton, primary: true, enabled: !busy);
-            joinButton.text = busy && stateMachine.State == PixeliveAppState.Connecting ? "连接中..." : "进入小镇";
+            joinButton.text = busy && stateMachine.State == PixeliveAppState.Connecting ? "连接中..." : "确认造型";
+            tailorShop?.SetBusy(busy);
 
             // M3: disable RoleSelect navigation/role/nickname controls while connecting
             backButton.SetEnabled(!busy);
             ApplyButtonStateColors(backButton, primary: false, enabled: !busy);
-            boyCard.SetEnabled(!busy);
-            girlCard.SetEnabled(!busy);
+            boyCard?.SetEnabled(!busy);
+            girlCard?.SetEnabled(!busy);
             nicknameField.SetEnabled(!busy);
 
             returnRoleSelectButton.SetEnabled(!busy && !isModalVisible);
@@ -2034,8 +2014,8 @@ namespace Pixelive
             {
                 isNicknameFocused = false;
                 backButton.style.translate = new Translate(0, 0);
-                boyCard.style.translate = new Translate(0, 0);
-                girlCard.style.translate = new Translate(0, 0);
+                if (boyCard != null) boyCard.style.translate = new Translate(0, 0);
+                if (girlCard != null) girlCard.style.translate = new Translate(0, 0);
                 joinButton.style.translate = new Translate(0, 0);
                 returnRoleSelectButton.style.translate = new Translate(0, 0);
                 modalRetryButton.style.translate = new Translate(0, 0);
@@ -2077,13 +2057,18 @@ namespace Pixelive
             bool showTitle = next == PixeliveAppState.Title;
             bool showRole = next == PixeliveAppState.RoleSelect || next == PixeliveAppState.Connecting;
             bool showTown = next == PixeliveAppState.InTown;
+            ApplyPanelScaleForState(showRole);
             SetTownKeyboardMode(showTown);
 
             titleBackdrop.style.display = showTitle ? DisplayStyle.Flex : DisplayStyle.None;
             titleScreen.style.display = showTitle ? DisplayStyle.Flex : DisplayStyle.None;
 
-            roleSelectBackdrop.style.display = showRole ? DisplayStyle.Flex : DisplayStyle.None;
+            roleSelectBackdrop.style.display = DisplayStyle.None;
             roleSelectScreen.style.display = showRole ? DisplayStyle.Flex : DisplayStyle.None;
+            if (soundButton != null)
+                soundButton.style.display = showRole ? DisplayStyle.None : DisplayStyle.Flex;
+            if (safeFrame != null)
+                safeFrame.style.display = showRole ? DisplayStyle.None : DisplayStyle.Flex;
 
             if (!showTown) ResetChat();
             townScreen.style.display = showTown ? DisplayStyle.Flex : DisplayStyle.None;
@@ -2109,6 +2094,8 @@ namespace Pixelive
                 ApplyLandmarkPrompt(new LandmarkPromptViewModel(false, null, null, false));
                 if (toastBanner != null) toastBanner.style.display = DisplayStyle.None;
                 nicknameField.SetValueWithoutNotify(stateMachine.Nickname);
+                tailorCard = PixeliveTailorSave.Load();
+                tailorShop?.Bind(tailorCard, openCardIfSaved: PlayerPrefs.HasKey(PixeliveAppearanceCatalog.SaveKey));
                 RefreshRoleCards();
                 UpdateNicknameHint(stateMachine.Nickname, forceShowError: false);
             }
@@ -2120,6 +2107,23 @@ namespace Pixelive
 
             SetMutedVisual(currentMuted);
             SetBusy(stateMachine.IsBusy);
+        }
+
+        private void ApplyPanelScaleForState(bool tailorFullscreen)
+        {
+            if (panelSettings == null) return;
+            if (tailorFullscreen)
+            {
+                // Tailor V3 layout is authored in CSS pixels; keep 1 panel unit = 1 screen pixel.
+                panelSettings.scaleMode = PanelScaleMode.ConstantPixelSize;
+                panelSettings.scale = 1f;
+            }
+            else
+            {
+                panelSettings.scaleMode = PanelScaleMode.ScaleWithScreenSize;
+                panelSettings.referenceResolution = new Vector2Int(RefWidth, RefHeight);
+                panelSettings.screenMatchMode = PanelScreenMatchMode.Expand;
+            }
         }
 
         private static VisualElement CreateFullLayer(PickingMode pickingMode)
@@ -2198,7 +2202,7 @@ namespace Pixelive
             btn.style.borderLeftColor = border;
         }
 
-        private static void ApplyPanelBorder(VisualElement el, Color bg, Color border, float borderWidth, float radius)
+        public static void ApplyPanelBorder(VisualElement el, Color bg, Color border, float borderWidth, float radius)
         {
             el.style.backgroundColor = bg;
             el.style.borderTopWidth = borderWidth;
@@ -2233,6 +2237,7 @@ namespace Pixelive
             stateMachine.StateChanged -= HandleStateChanged;
             InputSystem.onDeviceChange -= OnDeviceChange;
             SubscribeKeyboard(null);
+            tailorComposer?.Dispose();
             if (panelSettings != null)
             {
                 UnityEngine.Object.Destroy(panelSettings);

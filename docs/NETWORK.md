@@ -1,15 +1,16 @@
 # 本机协议 · Phase 03 北门传送
 
 
-默认端点：`ws://127.0.0.1:2567`，使用 Colyseus SDK `joinOrCreate("world", { name, roleId, actorKind })` 或 `joinById(roomId, { name, roleId, actorKind })`。单房小镇容量为 **8 人**（`maxClients = 8`），北门至少 2 人准备即可启动组队倒计时。
+默认端点：`ws://127.0.0.1:2567`，使用 Colyseus SDK `joinOrCreate("world", { name, roleId, actorKind, appearance })` 或 `joinById(roomId, { name, roleId, actorKind, appearance })`。单房小镇容量为 **8 人**（`maxClients = 8`），北门至少 2 人准备即可启动组队倒计时。
 
 > 兼容性说明：完全向后兼容 Phase 02 双人协议（`facbab3`）与客户端 `dad714d` 的字段语义及对称取消准备逻辑；新增字段均为增量扩展，旧版仅识别双人字段的客户端可直接忽略未知字段。
 
 ## 1. 入房、分席出生与离场
 
-- `onJoin(options?: { name?: unknown, roleId?: unknown, actorKind?: unknown })`
+- `onJoin(options?: { name?: unknown, roleId?: unknown, actorKind?: unknown, appearance?: unknown })`
   - `name`：允许汉字（Unicode `\p{Script=Han}`）及 ASCII 字母、数字、下划线和连字符（`a-zA-Z0-9_-`），使用白名单正则 `/[^\p{Script=Han}a-zA-Z0-9_-]/gu` 过滤所有控制符（ASCII `0x00–0x1F`/`0x7F` 及 Unicode `\p{C}` 含零宽字符/双向覆盖符）、HTML/脚本标记字符（`<`, `>`, `"`, `'`, `&`, `/`, `\`, `;`, `` ` `` 等）、空白、标点与 Emoji（与现有白名单剥离行为对齐，如 `<script>小明</script>` 剥离标记符后截断）；按 **Unicode 码点** 截断至 12 字（`Array.from(cleaned).slice(0, 12).join("")`，不劈裂扩展区汉字 UTF-16 代理对）；非字符串或过滤后为空值时严格回退为 `"Guest-" + sessionId.slice(0, 4)`。
-  - `roleId`：白名单 `["boy", "girl"]`，**允许任意多人同选**；缺失或非法值回退 `"boy"`。
+  - `roleId`：白名单 `["boy", "girl"]`，**允许任意多人同选**；缺失或非法值回退 `"boy"`。`boy` 对应冬野，`girl` 对应小莓。
+  - `appearance`：可选紧凑串 `角色.发型.发色.帽子.发饰.眼镜.服装.背饰.鞋子.围巾`，空槽为 `-`。服务端按角色校验款式范围；角色与串首不一致、缺省或旧客户端省略该字段时，回退该角色默认搭配。发型、帽子、发饰、服装、鞋子按冬野/小莓分款；发色、眼镜、围巾、背饰为通用槽，但仍按角色体型对齐渲染。服装与鞋子允许 `-`，客户端回落基础打底（`coat_3` / `shoe_5`）。
   - `actorKind`：白名单 `["human", "bot", "agent"]`，默认/非法回退 `"human"`。三类实体共用全部容量、席位、速度、租约、碰撞、准备与地标交互规则，无任何写位置特权。
   - 满房处理：`joinById` 定向进入满房（`townCount === 8`）直接拒绝且不改变 `stateVersion`；`joinOrCreate` 在现有房间满员时自动创建新房间。
   - 小镇固定席位表：`seats: (string | null)[]` 长度恒为 `8`（`seatIndex: 0..7`）。入房分配最小空闲下标，与在场者坐标无关；**在场者 `seatIndex` 绝不重排**。
@@ -90,6 +91,7 @@
       "seatIndex": 0,
       "roleId": "boy",
       "actorKind": "human",
+      "appearance": "0.0.0.-.-.-.0.-.0.0",
       "x": 8.5,
       "y": 9.5,
       "inReadyZone": true,

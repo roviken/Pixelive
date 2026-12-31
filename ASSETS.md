@@ -109,7 +109,19 @@
 | Kenney Isometric Blocks | https://kenney.nl/assets/isometric-blocks | CC0 1.0 Universal（无生成式 AI） | 仅作灰盒/占位参考，**未入库** |
 | Kenney Isometric Prototypes Tiles | https://kenney-assets.itch.io/isometric-prototypes-tiles （旧 `kenney.nl` 与 `kenney.itch.io` 链接已 404） | CC0 1.0 Universal（无生成式 AI） | 仅作灰盒/动作参考，**未入库** |
 
-### 8. 后续新增素材登记模板
+### 8. 裁缝店分层角色素材：`Tailor46V3`
+
+| 字段 | 记录 |
+|---|---|
+| 来源包 | 工程外原型 `Tailor46V2` 分层包，叠加 Item 48 `TailorV3/assets_v3`：24 张四向男发、2 张无文字半身头像；背景仍为 1672×941 裁缝铺室内图 |
+| 落位路径 | `client/Assets/Pixelive/Resources/Tailor/Layers/` 分层 PNG；`Resources/Tailor/Ui/ui_backdrop.png`、`avatar_male.png`、`avatar_female.png` |
+| 构成 | 冬野 `m_*`、小莓 `f_*` 分体/分脸/分款发型帽子发饰服装鞋子；眼镜、背饰、围巾、发色为 `u_*` 通用层。V3 男发坐标按 `override_manifest.json` 对齐；帽子 z=80 高于发型 z=60 |
+| 作者 / 来源 | Pixelive 项目组裁缝铺原型分层导出，V3 男发与无文字头像由 Item 48 交付包提供 |
+| 许可版本 | `MIT (project-original)` |
+| 修改范围 | 未改像素；V3 男发覆盖旧四向图层并更新锚点；头像去字后入库 |
+| 待对齐 | 仅含四向待机分层，小镇行走暂用朝向匹配的待机合成。若帽子与新男发在个别朝向仍互相穿插，按实拍缺口记录，不阻塞可玩交付 |
+
+### 9. 后续新增素材登记模板
 
 | 素材包 / 资源 | 作者 | 原链接 | 许可版本 | 署名要求 | 修改范围 | 本地路径（`.meta` 配对） | 分发策略（Git/LFS 或 `ExternalArt` 忽略） | 审核人 / 日期 |
 |---|---|---|---|---|---|---|---|---|

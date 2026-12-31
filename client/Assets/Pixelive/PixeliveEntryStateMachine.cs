@@ -21,6 +21,11 @@ namespace Pixelive
         public PixeliveAppState State { get; private set; } = PixeliveAppState.Title;
         public string SelectedRoleId { get; private set; } = PixeliveRoles.Boy;
         public string Nickname { get; private set; } = string.Empty;
+        public PixeliveTailorCard TailorCard { get; private set; } = PixeliveAppearanceCatalog.DefaultCard();
+        public string CompactAppearance =>
+            PixeliveAppearanceCatalog.EncodeCompact(SelectedRoleId, TailorCard != null
+                ? (SelectedRoleId == PixeliveRoles.Girl ? TailorCard.Girl.Outfit : TailorCard.Boy.Outfit)
+                : PixeliveAppearanceCatalog.DefaultOutfit(0));
         public string DisconnectReason { get; private set; } = string.Empty;
         public bool IsBusy { get; private set; }
 
@@ -34,6 +39,15 @@ namespace Pixelive
         public void SelectRole(string roleId)
         {
             SelectedRoleId = PixeliveRoles.Normalize(roleId);
+            if (TailorCard != null)
+                TailorCard.Active = PixeliveAppearanceCatalog.CharacterIndex(SelectedRoleId);
+        }
+
+        public void ApplyTailorCard(PixeliveTailorCard card)
+        {
+            TailorCard = PixeliveAppearanceCatalog.SanitizeCard(card);
+            SelectedRoleId = PixeliveAppearanceCatalog.RoleIdFromIndex(TailorCard.Active);
+            Nickname = TailorCard.Nickname ?? string.Empty;
         }
 
         public void SetNickname(string nickname)

@@ -26,6 +26,7 @@ import {
   isSetReadyPayload,
   normalizeActorKind,
   normalizeName,
+  normalizeAppearance,
   normalizeRoleId,
   parseActionPayload,
   parseInteractPayload,
@@ -151,6 +152,24 @@ function runUnitTests() {
   assert.equal(normalizeRoleId("girl"), "girl");
   assert.equal(normalizeRoleId("invalid"), "boy");
   assert.equal(normalizeRoleId(undefined), "boy");
+  assert.deepEqual(normalizeAppearance("boy", undefined), { roleId: "boy", appearance: "0.0.0.-.-.-.0.-.0.0" });
+  assert.deepEqual(normalizeAppearance("girl", undefined), { roleId: "girl", appearance: "1.3.1.0.-.-.0.-.0.-" });
+  assert.deepEqual(normalizeAppearance("boy", "0.2.4.1.3.5.2.0.4.1"), {
+    roleId: "boy",
+    appearance: "0.2.4.1.3.5.2.0.4.1",
+  });
+  assert.deepEqual(normalizeAppearance("girl", "0.2.4.1.3.5.2.0.4.1"), {
+    roleId: "girl",
+    appearance: "1.3.1.0.-.-.0.-.0.-",
+  }, "male compact look is remapped when joining as girl");
+  assert.deepEqual(normalizeAppearance("boy", "0.9.9.9.9.9.9.9.9.9"), {
+    roleId: "boy",
+    appearance: "0.0.0.-.-.-.0.-.0.-",
+  });
+  assert.deepEqual(normalizeAppearance("boy", "0.0.0.-.-.-.-.-.-.0"), {
+    roleId: "boy",
+    appearance: "0.0.0.-.-.-.-.-.-.0",
+  }, "coat and shoe may be unequipped");
   assert.equal(normalizeActorKind("human"), "human");
   assert.equal(normalizeActorKind("bot"), "bot");
   assert.equal(normalizeActorKind("agent"), "agent");
@@ -581,6 +600,8 @@ async function runIntegrationTests() {
   assert.equal(getPlayer(r0, rooms[3].sessionId).actorKind, "agent");
   assert.equal(getPlayer(r0, rooms[5].sessionId).roleId, "boy", "invalid roleId fallback to boy");
   assert.equal(getPlayer(r0, rooms[7].sessionId).actorKind, "human", "invalid actorKind fallback to human");
+  assert.equal(getPlayer(r0, rooms[0].sessionId).appearance, "0.0.0.-.-.-.0.-.0.0", "legacy join without appearance falls back to boy default");
+  assert.equal(getPlayer(r0, rooms[2].sessionId).appearance, "1.3.1.0.-.-.0.-.0.-", "legacy girl join falls back to girl default");
 
   // Pairwise non-overlap check
   for (let i = 0; i < snap0.players.length; i++) {
@@ -998,6 +1019,34 @@ async function runCjkNicknameIntegrationTests() {
   const maxHanWorldBytes = Math.max(...fullRooms.map((r) => r.maxBytes));
   const lastHanWorldBytes = fullRooms[0].rawBytes;
   assert.ok(maxHanWorldBytes < MAX_WORLD_BYTES, `8p 12-Han world bytes ${maxHanWorldBytes} < ${MAX_WORLD_BYTES}`);
+
+  const lookA = await connect({
+    name: "冬野甲",
+    roleId: "boy",
+    actorKind: "human",
+    appearance: "0.2.4.1.3.5.2.0.4.1",
+  });
+  const lookB = await connect({
+    name: "小莓乙",
+    roleId: "girl",
+    actorKind: "human",
+    appearance: "1.1.5.2.4.0.3.1.2.4",
+  }, lookA.roomId);
+  await until(() => lookA.world?.townCount === 2 && lookB.world?.townCount === 2, "appearance pair joined");
+  assert.equal(getPlayer(lookB, lookA.sessionId).appearance, "0.2.4.1.3.5.2.0.4.1");
+  assert.equal(getPlayer(lookA, lookB.sessionId).appearance, "1.1.5.2.4.0.3.1.2.4");
+  const unfit = await connect({
+    name: "错款",
+    roleId: "girl",
+    actorKind: "human",
+    appearance: "0.5.6.5.5.5.5.5.5.5",
+  }, lookA.roomId);
+  await until(() => unfit.world?.townCount === 3, "unfit appearance remapped");
+  assert.equal(getPlayer(lookA, unfit.sessionId).roleId, "girl");
+  assert.equal(getPlayer(lookA, unfit.sessionId).appearance, "1.3.1.0.-.-.0.-.0.-");
+  await leaveRoom(unfit);
+  await leaveRoom(lookB);
+  await leaveRoom(lookA);
 
   console.log(
     "PASS CJK nickname integration tests",

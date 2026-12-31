@@ -14,6 +14,7 @@ public static class PixeliveBuild
         var compression = PlayerSettings.WebGL.compressionFormat;
         try
         {
+            Pixelive.Editor.PixeliveTailorAssetImporter.ConfigureAll();
             PlayerSettings.insecureHttpOption = InsecureHttpOption.DevelopmentOnly;
             if (web) PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Disabled;
             var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions {
