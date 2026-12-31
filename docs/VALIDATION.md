@@ -56,3 +56,26 @@ Chrome 无头测试启用 SwiftShader 支持，控制台报告 Hidden/CoreSRP/Co
 
 - **待实机演示验收**：`8` 个真实客户端（Win64 + 硬件加速浏览器 WebGL 混合）同房演示验收、音画解锁与截图证据（Issue `#3`、`#15`）。
 - **待流程收口**：PR `#17`（`dev/phase-01` → `master`）代码复审（Issue `#6`、`#16`）与剩余 12 个 Issue 的核销关单。
+
+---
+
+# V3 裁缝铺本机收尾记录
+
+2026-12-31，Windows，`master`。以下只记录本轮实机与构建事实。八人终验仍暂停。未推送。
+
+## 构建
+
+| 项目 | 结果 |
+|---|---|
+| Win64 `PixeliveBuild.Run` | 通过。日志 `C:\Users\xudan\AppData\Local\Temp\pixelive-tailor-v1\unity-win64-v3p.log` 含 `Build Finished, Result: Success.`。`Assembly-CSharp.dll` 时间 2026-12-31 16:04:26。入口 `client/Builds/Win/Pixelive.exe`。 |
+| WebGL `PixeliveBuild.Run` | 通过。日志 `C:\Users\xudan\AppData\Local\Temp\pixelive-tailor-v1\unity-webgl-v3p.log` 含 `Build Finished, Result: Success.`。`Web.wasm` 时间 2026-12-31 16:16:09。入口为本地静态服务 `http://127.0.0.1:8080/`。 |
+
+## 实机
+
+| 项目 | 结果与证据 |
+|---|---|
+| 返回裁缝铺恢复提示 | 通过。`batch_v3_closeout_20261231_1712\07_return_toast_on.png` 出现「已恢复上次保存的造型，可随时编辑」，`08_return_toast_off.png` 提示消失。关闭时间 17:14:50.865，`SAVE_MATCH=True`。 |
+| 2560×1080 超宽裁缝铺 | 通过 WebGL 视口补测。主机 1920×1080，无法做 Win64 原生超宽窗。`batch_v3_ultrawide_20261231_1719\02_webgl_2560_tailor.png`。关闭时间 17:19:56.701，`SAVE_MATCH=True`。 |
+| 名牌省略 | `WebQA` / `WinQA` 显示为 `Web…` / `Win…`，与 `PixeliveNicknameLayout` 宽度估算和 UI Toolkit 省略号一致。 |
+
+截图目录：`C:\Users\xudan\AppData\Local\Temp\pixelive-tailor-v1\`。

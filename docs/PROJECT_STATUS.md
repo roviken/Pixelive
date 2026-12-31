@@ -150,3 +150,39 @@ UI 对照给出 5 张标注图，路径见 Item 50。优先待修：390×844 底
 - 旧档仅在能明确识别为系统预填时才去掉。
 - 不能只因昵称等于「冬野」就清除玩家自填昵称。
 - 已有存档不删除。
+
+---
+
+## 2026-12-31 17:20 V3 裁缝铺收尾
+
+本节追加，不改写上文。未推送。八人终验与北门文案仍暂停。
+
+### 仓库
+
+| 项 | 实测 |
+|---|---|
+| 分支 | `master`，本地领先 `origin/master` |
+| 上一提交 | `f3fed60` `feat(client): ship V3 tailor shop with independent outfits and town appearance sync` |
+| 工作区 | 收尾前干净；本节与 README / VALIDATION 为本次文档更新 |
+| 推送 | 未推送 |
+
+### 构建来源
+
+| 端 | 日志 | 结果 | 可玩入口 | 时间 |
+|---|---|---|---|---|
+| Win64 | `C:\Users\xudan\AppData\Local\Temp\pixelive-tailor-v1\unity-win64-v3p.log` | `Build Finished, Result: Success.` | `client/Builds/Win/Pixelive.exe` | `Assembly-CSharp.dll` 2026-12-31 16:04:26；`Pixelive.exe` 仍显示 2026-12-28 15:31:05，不能单凭 exe 时间判断 |
+| WebGL | `C:\Users\xudan\AppData\Local\Temp\pixelive-tailor-v1\unity-webgl-v3p.log` | `Build Finished, Result: Success.` | `python -m http.server 8080 --directory client/Builds/Web`，打开 `http://127.0.0.1:8080/` | `Web.data` 16:13:58，`Web.wasm` 16:16:09；`index.html` 仍为 2026-12-28 15:38:50，桌面画布默认 960×600 |
+
+`client/Builds/Win/Pixelive.provenance.json` 仍是 13:52 旧记录，`revision=880f82e`，不能代表 16:04 / 16:16 这版产物。
+
+### 本轮证据
+
+- 返回裁缝铺恢复提示：`C:\Users\xudan\AppData\Local\Temp\pixelive-tailor-v1\batch_v3_closeout_20261231_1712\`。`07_return_toast_on.png` 显示「已恢复上次保存的造型，可随时编辑」，`08_return_toast_off.png` 提示消失。Win64 PID 23944，关闭时间 2026-12-31 17:14:50.865，`SAVE_MATCH=True`，昵称仍为「冬野」。
+- 2560×1080 超宽：主机屏幕 1920×1080，Win64 无法拉到该尺寸。改用 WebGL 视口，并把默认 960×600 画布调到 2560×1080。有效截图在 `C:\Users\xudan\AppData\Local\Temp\pixelive-tailor-v1\batch_v3_ultrawide_20261231_1719\02_webgl_2560_tailor.png`，关闭时间 2026-12-31 17:19:56.701，`SAVE_MATCH=True`。
+- 小镇名牌把 `WebQA` / `WinQA` 显示成 `Web…` / `Win…`：代码里标签宽度按 ASCII 12.5px 估算，同时开启 `textOverflow: Ellipsis`。5 个拉丁字母在 19px 粗体下会被裁成省略号，悬停可看全名。这是当前名牌布局的预期表现。
+
+### 仍保留的差异
+
+- Win64 原生 2560×1080 窗口未在本机实拍。
+- WebGL 默认画布仍是 960×600，超宽验收依赖临时放大画布。
+- 八人终验、北门文案继续暂停。
