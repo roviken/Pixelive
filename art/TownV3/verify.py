@@ -75,7 +75,7 @@ with (root/'mirror.csv').open(newline='') as file:
   c=check(Image.open(folder/(key+'.png')).convert('RGBA'),row)
   totals[1].update(c)
   assert all(int(entry['new_'+k])==c[k] for k in fields),(key,row,c)
-  if c['mirror']:assert key in ('f_hat_1','f_hat_3','m_hat_3')
+  if c['mirror']:assert key in ('f_hat_1','m_hat_3')
   if '_pin_' in key:assert c['one_side']==12
   if key.split('_')[1] in ['body','coat','shoe']:assert c['distinct']-c['shift_only']>=6,(key,row,c)
 print(totals[1])

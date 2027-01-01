@@ -213,7 +213,13 @@ def draw(row,f,sex,style):
  # Caps, barrettes and knapsacks retain the V3 pixel motifs.
  hw,hh=([(50,31),(50,36),(51,39),(58,36),(51,36),(31,21)] if girl else [(49,25),(49,26),(51,40),(48,35),(51,35),(51,26)])[style]
  hy=H-([28,35,30,36,35,34] if girl else [26,27,30,34,34,27])[style]
- parts[5].alpha_composite(chip(ids[5],view,hw,hh),(X-hw//2+round(dx*2),hy))
+ cap=chip(ids[5],view,hw,hh)
+ if girl and style==3 and row==6:
+  # The hanging cord is sewn on the far side in west profile.
+  # Keep the curled crown and hide the hanging bead behind it.
+  cap=cap.copy()
+  cap.paste((0,0,0,0),(46,10,56,18))
+ parts[5].alpha_composite(cap,(X-hw//2+round(dx*2),hy))
  if row in [0,1,2,3,4]:
   px=[X+6,X-1,X-12,X-21,X-22][row]
   parts[6].alpha_composite(chip(ids[6],view,16,12),(px,H-12))
@@ -316,4 +322,3 @@ if __name__=='__main__':
   for sex in 'mf':
    groups=[[n for n in catalog if n[0] in (sex,'u') and (n.split('_')[1] in ('body','face') or n.endswith(str(i)))] for i in range(6)]
    preview(root,groups,sex)
-

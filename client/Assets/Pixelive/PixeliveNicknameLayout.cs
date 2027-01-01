@@ -586,7 +586,9 @@ namespace Pixelive
                 }
                 else
                 {
-                    units += ch > 0x7F ? 21.0f : 12.5f;
+                    // Bold 19px Latin capitals can exceed the old 12.5px allowance, notably W.
+                    units += ch > 0x7F ? 21f : ch == 'W' || ch == 'M' ? 21f :
+                        ch >= 'A' && ch <= 'Z' ? 16f : 12.5f;
                 }
             }
             return Mathf.Clamp(units + HorizontalPadding, 56f, maxWidth);

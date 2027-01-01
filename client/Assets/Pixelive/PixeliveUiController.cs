@@ -1082,8 +1082,8 @@ namespace Pixelive
                 lbl.tooltip = placed.Input.FullName ?? string.Empty;
                 if (id == speechTarget) lbl.style.backgroundColor = (Color)new Color32(35, 88, 102, 255);
                 else lbl.style.backgroundColor = (Color)new Color32(11, 28, 54, 222);
-                lbl.style.left = placed.PanelRect.x;
-                lbl.style.top = placed.PanelRect.y;
+                // Motion only needs a transform update, not a layout pass per label.
+                lbl.style.translate = new Translate(placed.PanelRect.x, placed.PanelRect.y, 0);
                 lbl.style.width = placed.PanelRect.width;
                 lbl.style.height = placed.PanelRect.height;
 
@@ -1186,6 +1186,8 @@ namespace Pixelive
             var lbl = new Label();
             lbl.pickingMode = PickingMode.Ignore;
             lbl.style.position = Position.Absolute;
+            lbl.style.left = 0;
+            lbl.style.top = 0;
             lbl.style.fontSize = WorldNicknameFontSize;
             lbl.style.unityFontStyleAndWeight = FontStyle.Bold;
             lbl.style.unityTextAlign = TextAnchor.MiddleCenter;

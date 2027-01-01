@@ -178,7 +178,11 @@ namespace Pixelive
             bool completed = false;
             foreach (var step in queue.Composer.Build(role, outfit, facing, PixeliveTailorComposer.TownPpu, axis, result =>
             {
-                if (disposed || requested != key) return;
+                if (disposed || requested != key)
+                {
+                    queue.Composer.DiscardUnclaimed(result);
+                    return;
+                }
                 completed = true;
                 look = queue.Composer.Retain(result, look);
                 Draw();

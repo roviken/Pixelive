@@ -56,6 +56,7 @@ public static class PixeliveTownWalkCheck
                     throw new Exception("Cache miss");
             Debug.Log($"1000 hits ms={watch.Elapsed.TotalMilliseconds:F3}");
             CheckSnapshots();
+            CheckAbandonedBake();
             CheckBatch();
             CheckShoes();
             var shared = composer.AcquireTown("boy", boy, PixeliveFacing.SE, null);
@@ -207,6 +208,42 @@ public static class PixeliveTownWalkCheck
             composer.Dispose();
             UnityEngine.Object.DestroyImmediate(go);
             UnityEngine.Object.DestroyImmediate(markerGo);
+        }
+    }
+
+    private static void CheckAbandonedBake()
+    {
+        var composer = new PixeliveTailorComposer();
+        var queue = new PixeliveTownQueue(composer);
+        var go = new GameObject();
+        var actor = new PixeliveTownActor(queue, Vector2.zero, go.AddComponent<SpriteRenderer>(),
+            go.AddComponent<PixeliveSpriteAnimator>(), null);
+        try
+        {
+            var outfit = PixeliveAppearanceCatalog.DefaultOutfit(0);
+            actor.Snapshot(Vector2.zero, new PixelivePlazaConfig(), "boy",
+                PixeliveAppearanceCatalog.EncodeCompact("boy", outfit), new PixeliveRoleVisualDescriptor());
+            var start = typeof(PixeliveTownActor).GetMethod("StartBake",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            // Simulate a late producer finishing after the actor gave up its queue slot.
+            using (var work = ((IEnumerable<int>)start.Invoke(actor, null)).GetEnumerator())
+            {
+                if (!work.MoveNext()) throw new Exception("No work to cancel");
+                actor.Dispose();
+                while (work.MoveNext()) { }
+            }
+            var replacement = composer.AcquireTown("boy", outfit, PixeliveFacing.SE, null);
+            if (composer.TownBakeCount != 2 || composer.IdleTownCount != 0)
+                throw new Exception("Unclaimed pose remained cached");
+            composer.ReleaseTown(replacement);
+            Debug.Log("Zero-user late completion discarded and rebaked");
+        }
+        finally
+        {
+            actor.Dispose();
+            queue.Dispose();
+            composer.Dispose();
+            UnityEngine.Object.DestroyImmediate(go);
         }
     }
 

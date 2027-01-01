@@ -2,7 +2,7 @@ from PIL import Image,ImageDraw,ImageChops
 import json,math,os
 from pathlib import Path
 # Rebuild only the supplied male sample. Do not overwrite future manifest entries.
-dest = Path(__file__).resolve().parents[2] / "client/Assets/Pixelive/Resources/Town8"
+dest = Path(__file__).resolve().parent / "sample/Town8"
 dest.mkdir(parents=True, exist_ok=True)
 ids='m_body_0 m_shoe_0 m_coat_0 m_face_0 m_hair_0 u_scarf_0'.split()
 sheets=[Image.new('RGBA',(1152,1152)) for i in ids]

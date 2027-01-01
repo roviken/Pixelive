@@ -28,6 +28,7 @@ namespace Pixelive
         public const float TownPpu = 576f;
         private readonly Dictionary<string, Texture2D> textures = new Dictionary<string, Texture2D>(StringComparer.Ordinal);
         private readonly Dictionary<string, Texture2D> tintedHair = new Dictionary<string, Texture2D>(StringComparer.Ordinal);
+        private readonly Dictionary<string, Texture2D> thumbnails = new Dictionary<string, Texture2D>();
         private readonly Queue<string> tintOrder = new Queue<string>();
         public int TintCount => tintedHair.Count;
         private readonly Dictionary<string, PixeliveComposedLook> looks = new Dictionary<string, PixeliveComposedLook>(StringComparer.Ordinal);
@@ -70,6 +71,14 @@ namespace Pixelive
                 if (Application.isPlaying) UnityEngine.Object.Destroy(tint);
                 else UnityEngine.Object.DestroyImmediate(tint);
             }
+        }
+
+        internal void DiscardUnclaimed(PixeliveComposedLook look)
+        {
+            if (look == null || look.Users != 0 || look.IdleNode != null) return;
+            if (Cached(look.TownKey) != look) return;
+            looks.Remove(look.TownKey);
+            DestroyTown(look);
         }
 
         public void ReleaseTown(PixeliveComposedLook look)
@@ -328,8 +337,16 @@ namespace Pixelive
             return look != null ? look.Texture : null;
         }
 
+        private static string ThumbnailKey(int character, int slot, int style, int color)
+            => character + "|" + slot + "|" + style + "|" + (slot == 0 ? color : 0);
+
+        public Texture2D CachedThumbnail(int character, int slot, int style, int color)
+            => thumbnails.TryGetValue(ThumbnailKey(character, slot, style, color), out var thumb) ? thumb : null;
+
         public Texture2D ComposeItemThumbnail(int character, int slot, int style, int color)
         {
+            var cached = CachedThumbnail(character, slot, style, color);
+            if (cached != null) return cached;
             string itemId = PixeliveAppearanceCatalog.ItemId(character, slot, style);
             if (string.IsNullOrEmpty(itemId)) return null;
             var parts = new List<PixeliveTailorLayerPart>(4);
@@ -354,16 +371,9 @@ namespace Pixelive
 
             int srcW = Math.Max(1, maxX - minX);
             int srcH = Math.Max(1, maxY - minY);
-            var srcCanvas = new Texture2D(srcW, srcH, TextureFormat.RGBA32, false)
-            {
-                filterMode = FilterMode.Point,
-                wrapMode = TextureWrapMode.Clamp,
-            };
             var srcPixels = new Color32[srcW * srcH];
             for (int i = 0; i < loaded.Count; i++)
                 foreach (var row in Blit(srcPixels, srcW, srcH, loaded[i].tex, loaded[i].part.X - minX, loaded[i].part.Y - minY)) { }
-            srcCanvas.SetPixels32(srcPixels);
-            srcCanvas.Apply(false, false);
 
             const int box = 96;
             const int pad = 6;
@@ -393,8 +403,8 @@ namespace Pixelive
                 }
             }
             thumb.SetPixels32(dst);
-            thumb.Apply(false, false);
-            owned.Add(srcCanvas);
+            thumb.Apply(false, true);
+            thumbnails[ThumbnailKey(character, slot, style, color)] = thumb;
             owned.Add(thumb);
             return thumb;
         }
@@ -408,6 +418,7 @@ namespace Pixelive
                 else UnityEngine.Object.DestroyImmediate(owned[i]);
             }
             owned.Clear();
+            thumbnails.Clear();
             foreach (var look in looks.Values)
                 if (look.Walk != null) DestroyTown(look);
             idleTown.Clear();

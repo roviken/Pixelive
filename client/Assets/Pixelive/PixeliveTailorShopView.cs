@@ -30,6 +30,8 @@ namespace Pixelive
         private static readonly Color NavyCard = new Color(22f / 255f, 27f / 255f, 61f / 255f, 1f);
 
         private readonly PixeliveTailorComposer composer;
+        private readonly System.Collections.Generic.Queue<(Image image, int body, int slot, int style, int color)> pendingThumbs
+            = new System.Collections.Generic.Queue<(Image, int, int, int, int)>();
         private readonly Action<VisualElement> applyFont;
         private readonly Action clickFeedback;
         private readonly Texture2D backdropTex;
@@ -203,6 +205,12 @@ namespace Pixelive
 
         public void TickToast()
         {
+            // Thumbnails are independent. Keep the first wardrobe layout off the bulk composition path.
+            if (pendingThumbs.Count > 0)
+            {
+                var next = pendingThumbs.Dequeue();
+                next.image.image = composer.ComposeItemThumbnail(next.body, next.slot, next.style, next.color);
+            }
             if (toastLabel == null) return;
             if (toastLabel.style.display == DisplayStyle.Flex && Time.unscaledTime >= toastUntil)
                 toastLabel.style.display = DisplayStyle.None;
@@ -932,6 +940,7 @@ namespace Pixelive
 
         private void RebuildWardrobe()
         {
+            pendingThumbs.Clear();
             if (wardrobeBody == null) return;
             if (wardrobeBody is ScrollView scroll) scroll.contentContainer.Clear();
             else wardrobeBody.Clear();
@@ -1054,7 +1063,8 @@ namespace Pixelive
                     }
 
                     var thumb = new Image();
-                    thumb.image = composer.ComposeItemThumbnail(body, slot, style, outfit.Color);
+                    thumb.image = composer.CachedThumbnail(body, slot, style, outfit.Color);
+                    if (thumb.image == null) pendingThumbs.Enqueue((thumb, body, slot, style, outfit.Color));
                     thumb.scaleMode = ScaleMode.ScaleToFit;
                     thumb.style.width = layoutNarrow ? 50f : (layoutCompact ? 64f : 76f);
                     thumb.style.height = layoutNarrow ? 44f : (layoutCompact ? 56f : 68f);

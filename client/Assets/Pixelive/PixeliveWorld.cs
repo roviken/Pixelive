@@ -1292,7 +1292,7 @@ public sealed class PixeliveWorld : MonoBehaviour
                 view.Pose.Snapshot(logical, plazaConfig, p.roleId, p.appearance, visualProvider.Resolve(p.roleId));
 
             Vector3 worldPos = plazaConfig.Project(logical);
-            view.Root.transform.position = worldPos;
+            if (view.Atlas == null || !view.Atlas.Active) view.Root.transform.position = worldPos;
             PixeliveSorting.ApplyDynamic(view.Body, worldPos.y, isSelf ? PixeliveSorting.BiasLocalActor : PixeliveSorting.BiasRemoteActor);
 
             if (view.Shadow != null)
@@ -1461,6 +1461,14 @@ public sealed class PixeliveWorld : MonoBehaviour
         };
     }
 
+    private void TickTownPresentation(float elapsed)
+    {
+        atlasLibrary?.Tick();
+        if (atlasLibrary != null)
+            foreach (var actor in actors.Values) actor.Atlas?.Tick(elapsed);
+        townQueue.Tick();
+    }
+
     private void Update()
     {
         ui?.TickVisualTimers();
@@ -1475,10 +1483,7 @@ public sealed class PixeliveWorld : MonoBehaviour
 
         if (room == null || stateMachine.State != PixeliveAppState.InTown) return;
 
-        atlasLibrary?.Tick();
-        if (atlasLibrary != null)
-            foreach (var actor in actors.Values) actor.Atlas?.Tick(Time.unscaledDeltaTime);
-        townQueue.Tick();
+        TickTownPresentation(Time.unscaledDeltaTime);
 
         // B1: Heartbeat watchdog using clamped per-frame delta so WebGL background tabs
         // or Win64 window drags (>2.5s) never trigger a false disconnect on the resume frame.
@@ -1663,8 +1668,12 @@ public sealed class PixeliveWorld : MonoBehaviour
         foreach (var circle in plazaConfig.CircleObstacles)
             if (Vector2.Distance(pos,circle.Center)<circle.Radius+radius) return false;
         foreach (var rect in plazaConfig.RectObstacles)
-            if (pos.x>rect.MinX-radius && pos.x<rect.MaxX+radius &&
-                pos.y>rect.MinY-radius && pos.y<rect.MaxY+radius) return false;
+        {
+            // Match server resolvePosition: the player's circular footprint rounds AABB corners.
+            float dx = pos.x - Mathf.Clamp(pos.x, rect.MinX, rect.MaxX);
+            float dy = pos.y - Mathf.Clamp(pos.y, rect.MinY, rect.MaxY);
+            if (dx * dx + dy * dy < radius * radius - 0.000001f) return false;
+        }
         return true;
     }
 

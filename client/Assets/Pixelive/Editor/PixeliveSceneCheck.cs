@@ -56,10 +56,11 @@ public static class PixeliveSceneCheck
         library.TestTexture = path => Resources.Load<Texture2D>(path);
         var atlas = new PixeliveAtlasActor(library, pose, player);
         var boy = PixeliveAppearanceCatalog.DefaultOutfit(0);
-        string wire = PixeliveAppearanceCatalog.EncodeCompact("boy", boy);
+        string role = "boy";
+        string wire = PixeliveAppearanceCatalog.EncodeCompact(role, boy);
         void Move(Vector2 logical, float dt)
         {
-            if (!atlas.Snapshot(logical, config, "boy", wire)) throw new Exception("Atlas fell back " + wire);
+            if (!atlas.Snapshot(logical, config, role, wire)) throw new Exception("Atlas fell back " + wire);
             atlas.Tick(dt);
             if (player.enabled || !atlas.Active) throw new Exception("Legacy renderer active");
         }
@@ -136,6 +137,29 @@ public static class PixeliveSceneCheck
             Debug.Log($"Door {r.Id} visible red height={door:F3} legacyBounds={player.sprite.bounds.size.y:F3}");
             if (door < 1f || door > 1.25f) throw new Exception("Door scale " + r.Id);
             if (r.Id != "cabin") continue;
+            var canStand = typeof(PixeliveWorld).GetMethod("CanStand", flags);
+            bool Clear(Vector2 pos) => (bool)canStand.Invoke(world, new object[] { pos });
+            var fader = roof.GetComponent<PixeliveOcclusionFade>();
+            fader.SetTrackedPlayer(player.transform);
+            foreach (var normal in new[] { Vector2.left, Vector2.right, Vector2.up, Vector2.down })
+            {
+                var edge = r.Center + Vector2.Scale(normal, r.Size) * 0.5f;
+                var outside = edge + normal * (config.PlayerRadius + 0.001f);
+                var inside = outside - normal * 0.05f;
+                if (!Clear(outside) || Clear(inside) || !Clear(outside + new Vector2(normal.y, -normal.x) * 0.2f))
+                    throw new Exception("Cabin side rejected or penetrated " + normal);
+                player.transform.position = config.Project(outside);
+                fader.TickFade(1);
+                bool behind = normal.x + normal.y > 0;
+                if (behind != (roof.color.a < 0.8f) || behind != (wall.color.a < 0.8f))
+                    throw new Exception("Cabin occlusion " + normal);
+                Debug.Log($"CanStand outside={outside} true inside={inside} false tangent=true faded={behind}");
+                Capture($"side-{normal.x:F0}-{normal.y:F0}", player.transform.position);
+            }
+            fader.SetTrackedPlayer(null);
+            fader.TickFade(1);
+            if (!Clear(new Vector2(r.MinX - 0.26f, r.MinY - 0.26f)))
+                throw new Exception("Valid rounded corner blocked");
             var feet = config.Project(r.MinX - config.PlayerRadius, r.Center.y);
             Capture("cabin-after", feet);
             var wallSprite = wall.sprite;
@@ -168,6 +192,27 @@ public static class PixeliveSceneCheck
         }
         if (seen != 255) throw new Exception("Skipped walk cells " + seen);
         Debug.Log("All eight walk cells observed over four 50ms samples at 60fps");
+        var axisX = config.Project(1, 0);
+        var axisY = config.Project(0, 1);
+        float determinant = axisX.x * axisY.y - axisY.x * axisX.y;
+        foreach (var character in new[] { 0, 1 })
+        {
+            role = PixeliveAppearanceCatalog.RoleIdFromIndex(character);
+            var outfit = PixeliveAppearanceCatalog.DefaultOutfit(character);
+            wire = PixeliveAppearanceCatalog.EncodeCompact(role, outfit);
+            for (int row = 0; row < 8; row++)
+            {
+                float angle = row * Mathf.PI / 4;
+                float x = Mathf.Sin(angle), y = Mathf.Cos(angle);
+                var delta = new Vector2(axisY.y * x - axisY.x * y, axisX.x * y - axisX.y * x) / determinant;
+                Move(point, 0.05f);
+                Move(point + delta * 0.1f, 0.05f);
+                if (atlas.Frame / 12 != row || atlas.Frame % 12 >= 8) throw new Exception("Direction " + role + row);
+                Capture($"direction-{role}-{row}", player.transform.position);
+                Move(point + delta * 0.1f, 0.05f);
+                if (atlas.Frame != row * 12 + 8) throw new Exception("Idle " + role + row);
+            }
+        }
         atlas.Dispose();
         pose.Dispose();
         queue.Dispose();
@@ -193,5 +238,9 @@ public static class PixeliveSceneCheck
             foreach (var player in players)
                 if (label.PanelRect.Overlaps(player.FaceBounds)) throw new Exception("Covered face");
         Debug.Log("Two overlapping head anchors: both labels clear of both faces");
+        players[0].FullName = "WebQA";
+        solver.Solve(players, null, new Rect(0, 0, 800, 600));
+        if (solver.Placed[0].DisplayText != "WebQA" || solver.Placed[0].PanelRect.width < 100f)
+            throw new Exception("Short Latin name clipped by solver");
     }
 }

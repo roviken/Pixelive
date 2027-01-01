@@ -28,6 +28,23 @@ def check(root):
                 raise ValueError(f"{path} requires RGBA grid 12 x 8")
             if not image.getchannel("A").getbbox():
                 raise ValueError(f"{path} is fully transparent")
+    # IDs and per-row Z order must allow any V3 combination, not only default cards.
+    from collections import Counter
+    counts = Counter(e["item"][0] for e in entries)
+    if len(entries) == 82:
+        if counts != {"m": 32, "f": 32, "u": 18}:
+            raise ValueError(counts)
+        for sex in ("m", "f"):
+            for row in range(8):
+                orders = {}
+                for e in entries:
+                    if e["item"][0] not in (sex, "u"):
+                        continue
+                    slot = e["item"].split("_")[1]
+                    order = (e.get("orderByDirection") or [e["order"]] * 8)[row]
+                    if orders.setdefault(order, slot) != slot:
+                        raise ValueError(f"Conflicting mixed layers {sex}/{row}/{slot}")
+        print("All mixed slot orders unique by direction", counts)
     complete = 0
     for role, default in DEFAULTS.items():
         need = set(default.split())
