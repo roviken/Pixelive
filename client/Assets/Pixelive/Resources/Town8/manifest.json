@@ -1,0 +1,53 @@
+{
+  "cellWidth": 96,
+  "cellHeight": 144,
+  "footX": 48,
+  "footY": 132,
+  "ppu": 144,
+  "cycle": 0.45,
+  "idleFps": 4,
+  "layers": [
+    {
+      "item": "m_body_0",
+      "path": "Town8/m_body_0",
+      "order": 10,
+      "dye": false,
+      "top": 23
+    },
+    {
+      "item": "m_shoe_0",
+      "path": "Town8/m_shoe_0",
+      "order": 20,
+      "dye": false,
+      "top": 98
+    },
+    {
+      "item": "m_coat_0",
+      "path": "Town8/m_coat_0",
+      "order": 30,
+      "dye": false,
+      "top": 60
+    },
+    {
+      "item": "m_face_0",
+      "path": "Town8/m_face_0",
+      "order": 40,
+      "dye": false,
+      "top": 42
+    },
+    {
+      "item": "m_hair_0",
+      "path": "Town8/m_hair_0",
+      "order": 50,
+      "dye": true,
+      "top": 13
+    },
+    {
+      "item": "u_scarf_0",
+      "path": "Town8/u_scarf_0",
+      "order": 60,
+      "dye": false,
+      "top": 62
+    }
+  ]
+}

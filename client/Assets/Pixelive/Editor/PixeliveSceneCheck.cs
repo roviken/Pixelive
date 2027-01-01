@@ -49,6 +49,21 @@ public static class PixeliveSceneCheck
         }
         var player = Actor("boy");
         var peer = Actor("girl");
+        var queue = new PixeliveTownQueue(composer);
+        var pose = new PixeliveTownActor(queue, Vector2.zero, player, player.gameObject.AddComponent<PixeliveSpriteAnimator>(), null);
+        var library = PixeliveAtlasLibrary.Load();
+        if (library == null) throw new Exception("Missing Town8 manifest");
+        library.TestTexture = path => Resources.Load<Texture2D>(path);
+        var atlas = new PixeliveAtlasActor(library, pose, player);
+        var boy = PixeliveAppearanceCatalog.DefaultOutfit(0);
+        string wire = PixeliveAppearanceCatalog.EncodeCompact("boy", boy);
+        void Move(Vector2 logical, float dt)
+        {
+            if (!atlas.Snapshot(logical, config, "boy", wire)) throw new Exception("Atlas fell back " + wire);
+            atlas.Tick(dt);
+            if (player.enabled || !atlas.Active) throw new Exception("Legacy renderer active");
+        }
+        Move(Vector2.zero, 0);
         var target = new RenderTexture(1920, 1080, 24);
         camera.targetTexture = target;
         void Capture(string name, Vector3 feet)
@@ -58,6 +73,9 @@ public static class PixeliveSceneCheck
             peer.transform.position = feet + new Vector3(0.55f, -0.37f, 0);
             PixeliveSorting.ApplyDynamic(player, feet.y, PixeliveSorting.BiasLocalActor);
             PixeliveSorting.ApplyDynamic(peer, peer.transform.position.y, PixeliveSorting.BiasRemoteActor);
+            atlas.Tick(0);
+            player.transform.position = feet;
+            UnityEngine.Rendering.SortingGroup.UpdateAllSortingGroups();
             camera.Render();
             var previous = RenderTexture.active;
             RenderTexture.active = target;
@@ -65,9 +83,25 @@ public static class PixeliveSceneCheck
             image.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0);
             image.Apply();
             File.WriteAllBytes(Path.Combine(folder, name + ".png"), image.EncodeToPNG());
+            var atlasRoot = player.transform.Find("Town8").gameObject;
+            atlasRoot.SetActive(false);
+            UnityEngine.Rendering.SortingGroup.UpdateAllSortingGroups();
+            camera.Render();
+            var reference = new Texture2D(96, 128, TextureFormat.RGB24, false);
+            RenderTexture.active = target;
+            reference.ReadPixels(new Rect(912, 532, 96, 128), 0, 0);
+            reference.Apply();
+            var actual = image.GetPixels(912, 532, 96, 128);
+            var hidden = reference.GetPixels();
+            int changed = 0;
+            for (int i = 0; i < actual.Length; i++) if (actual[i] != hidden[i]) changed++;
+            Debug.Log($"Town8 visibility {name} changed={changed}");
+            atlasRoot.SetActive(true);
+            UnityEngine.Object.DestroyImmediate(reference);
+            if (changed < 400) throw new Exception("Town8 invisible " + name);
             RenderTexture.active = previous;
             UnityEngine.Object.DestroyImmediate(image);
-            Debug.Log($"Captured {name} at {feet}");
+            Debug.Log($"Captured {name} at {feet} Town8 frame={atlas.Frame}, wire={wire}");
         }
         foreach (var r in config.RectObstacles)
         {
@@ -99,7 +133,7 @@ public static class PixeliveSceneCheck
                     visibleDoor++;
             }
             float door = visibleDoor / wall.sprite.pixelsPerUnit;
-            Debug.Log($"Door {r.Id} visible red height={door:F3} actor={player.sprite.bounds.size.y:F3}");
+            Debug.Log($"Door {r.Id} visible red height={door:F3} legacyBounds={player.sprite.bounds.size.y:F3}");
             if (door < 1f || door > 1.25f) throw new Exception("Door scale " + r.Id);
             if (r.Id != "cabin") continue;
             var feet = config.Project(r.MinX - config.PlayerRadius, r.Center.y);
@@ -115,6 +149,29 @@ public static class PixeliveSceneCheck
             wall.transform.position = roof.transform.position = config.Project(r.MinX, r.MinY);
         }
         Capture("north-gate", config.Project(12, 11));
+        var cabin = Array.Find(config.RectObstacles, r => r.Id == "cabin");
+        var point = new Vector2(cabin.MinX - config.PlayerRadius - 1.0f, cabin.Center.y - 0.3f);
+        Move(point, 0.05f);
+        Move(point, 0.05f);
+        int seen = 0;
+        for (int tick = 0; tick < 4; tick++)
+        {
+            point += new Vector2(1, -1).normalized * 0.2f;
+            Move(point, 1f / 60f);
+            for (int sub = 0; sub < 3; sub++)
+            {
+                if (sub != 0) atlas.Tick(1f / 60f);
+                if (atlas.Frame / 12 != 2 || atlas.Frame % 12 >= 8) throw new Exception("East walk selection");
+                seen |= 1 << (atlas.Frame % 12);
+                Capture($"walk-{tick * 3 + sub:D2}", player.transform.position);
+            }
+        }
+        if (seen != 255) throw new Exception("Skipped walk cells " + seen);
+        Debug.Log("All eight walk cells observed over four 50ms samples at 60fps");
+        atlas.Dispose();
+        pose.Dispose();
+        queue.Dispose();
+        library.Dispose();
         camera.targetTexture = null;
         target.Release();
         composer.Dispose();

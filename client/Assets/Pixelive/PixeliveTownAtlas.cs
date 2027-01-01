@@ -209,6 +209,10 @@ namespace Pixelive
         private PixeliveAtlasMotion motion;
         private float headHeight;
         private int previous = -1;
+        private Vector3 pendingTravel, target;
+        private float remaining;
+        public bool Active => root.activeSelf;
+        public int Frame => previous;
 
         public PixeliveAtlasActor(PixeliveAtlasLibrary library, PixeliveTownActor pose, SpriteRenderer body)
         {
@@ -223,9 +227,15 @@ namespace Pixelive
 
         public bool Snapshot(Vector2 logical, PixelivePlazaConfig plaza, string role, string appearance)
         {
+            target = plaza.Project(logical);
             var delta = logical - pose.LastLogicalPos;
             bool moving = delta.sqrMagnitude > 0.0001f;
-            motion.Snapshot(plaza.Project(delta), moving, library.Spec.cycle);
+            // The server samples at 20 Hz. Render the intervening displacement
+            // over that interval so an eastward sample does not skip 2-3 cells.
+            if (remaining > 0 && moving) motion.Snapshot(pendingTravel, true, library.Spec.cycle);
+            pendingTravel = moving ? plaza.Project(delta) : Vector3.zero;
+            remaining = moving ? 0.05f : 0;
+            if (!moving) motion.Snapshot(Vector3.zero, false, library.Spec.cycle);
             string key = role + "|" + appearance;
             if (outfitKey != key)
             {
@@ -252,6 +262,7 @@ namespace Pixelive
                         }
                         var renderer = renderers[index];
                         renderer.enabled = true;
+                        renderer.sortingLayerID = body.sortingLayerID;
                         renderer.color = layer.dye ? (Color)PixeliveAppearanceCatalog.HairPalette[outfit.Color] : Color.white;
                         headHeight = Mathf.Max(headHeight, (library.Spec.footY - layer.top) / library.Spec.ppu + 0.05f);
                     }
@@ -268,9 +279,24 @@ namespace Pixelive
         public void Tick(float dt)
         {
             if (!root.activeSelf) return;
-            group.sortingLayerID = body.sortingLayerID;
+            if (group.sortingLayerID != body.sortingLayerID)
+            {
+                group.sortingLayerID = body.sortingLayerID;
+                foreach (var renderer in renderers) renderer.sortingLayerID = body.sortingLayerID;
+            }
             group.sortingOrder = body.sortingOrder;
             var spec = library.Spec;
+            if (remaining > 0)
+            {
+                float step = Mathf.Min(remaining, dt);
+                Vector3 travel = pendingTravel * (step / remaining);
+                if (step > 0) motion.Snapshot(travel, true, spec.cycle);
+                remaining -= step;
+                pendingTravel -= travel;
+            }
+            // The body is the presentation root for shadow, marker and label.
+            // Navigation and interaction continue reading the authoritative logical sample.
+            body.transform.position = target - pendingTravel;
             motion.Tick(dt, spec.idleFps);
             int index = motion.Row * 12 + motion.Column;
             if (index == previous) return;

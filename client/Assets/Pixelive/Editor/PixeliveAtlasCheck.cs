@@ -112,7 +112,7 @@ public static class PixeliveAtlasCheck
         {
             string wire = PixeliveAppearanceCatalog.EncodeCompact(role, outfit);
             if (!actor.Snapshot(Vector2.zero, plaza, role, wire)) throw new Exception("Default attach failed");
-            actor.Tick(0);
+            actor.Tick(0.05f);
             var group = root.GetComponentInChildren<UnityEngine.Rendering.SortingGroup>();
             var parts = group.GetComponentsInChildren<SpriteRenderer>();
             if (body.enabled || animator.enabled || parts.Length != spec.Resolve(role, outfit).Count)
@@ -123,11 +123,11 @@ public static class PixeliveAtlasCheck
                     throw new Exception("Incorrect spawn frame or pivot");
             body.sortingOrder = 52;
             actor.Snapshot(new Vector2(0.1f, 0.1f), plaza, role, wire);
-            actor.Tick(0);
+            actor.Tick(0.05f);
             if (group.sortingOrder != 52 || parts[0].sprite.rect != spec.Cell(0, 0))
                 throw new Exception("North selection or sorting failed");
             actor.Snapshot(new Vector2(-0.1f, -0.1f), plaza, role, wire);
-            actor.Tick(0);
+            actor.Tick(0.05f);
             if (parts[0].sprite.rect != spec.Cell(4, 1)) throw new Exception("South reversal failed");
             var missing = outfit.Clone();
             missing.Shoe = 5;

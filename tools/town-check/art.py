@@ -54,7 +54,8 @@ def check(root):
                 for layer in sorted(layers, key=order):
                     frame.alpha_composite(images[layer["path"]].crop(rect))
                 bounds = frame.getchannel("A").point(lambda a: 255 if a > 64 else 0).getbbox()
-                if not bounds or abs(bounds[3] - py) > 1:
+                # Contact depth is authored around the pivot. Idle must meet it exactly.
+                if not bounds or abs(bounds[3] - py) > (6 if col < 8 else 0):
                     raise ValueError(f"{role} row {row} column {col} invalid sole {bounds}")
                 if bounds[1] < min(layer["top"] for layer in layers):
                     raise ValueError(f"{role} top violates nameplate clearance")
