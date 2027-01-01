@@ -107,8 +107,11 @@ namespace Pixelive
             // Screen-space projection u=(x-y)/2, v=(x+y)/4
             float u = delta.x - delta.y;
             float v = delta.x + delta.y;
-            if (v >= 0f) return u >= 0f ? PixeliveFacing.NE : PixeliveFacing.NW;
-            return u >= 0f ? PixeliveFacing.SE : PixeliveFacing.SW;
+            // Preserve the ambiguous half of the facing at snapshot rounding boundaries.
+            bool east = Mathf.Abs(u) <= 0.0003f ? fallback == PixeliveFacing.SE || fallback == PixeliveFacing.NE : u > 0f;
+            bool north = Mathf.Abs(v) <= 0.0003f ? fallback == PixeliveFacing.NE || fallback == PixeliveFacing.NW : v > 0f;
+            if (north) return east ? PixeliveFacing.NE : PixeliveFacing.NW;
+            return east ? PixeliveFacing.SE : PixeliveFacing.SW;
         }
 
         public static int GetFrameIndex(PixeliveFacing facing, int col)

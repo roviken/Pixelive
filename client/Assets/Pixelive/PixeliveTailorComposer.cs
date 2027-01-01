@@ -8,6 +8,7 @@ namespace Pixelive
     {
         public Texture2D Texture;
         public Sprite Sprite;
+        public Sprite[] Walk;
         public Vector2 Pivot;
         public int Width;
         public int Height;
@@ -15,10 +16,12 @@ namespace Pixelive
 
     /// <summary>
     /// Composites Tailor46 V2 layered idle art. Hair is recolored with the prototype palette formula.
-    /// Walk-cycle layered frames are not in the V2 pack; town uses facing-matched idle composites.
+    /// Walk-cycle layered frames are not in the V2 pack; town derives steps from the dressed composite.
     /// </summary>
     public sealed class PixeliveTailorComposer
     {
+        // A 460 px dressed figure matches the legacy 51 px actor at 64 PPU.
+        public const float TownPpu = 576f;
         private readonly Dictionary<string, Texture2D> textures = new Dictionary<string, Texture2D>(StringComparer.Ordinal);
         private readonly Dictionary<string, Texture2D> tintedHair = new Dictionary<string, Texture2D>(StringComparer.Ordinal);
         private readonly Dictionary<string, PixeliveComposedLook> looks = new Dictionary<string, PixeliveComposedLook>(StringComparer.Ordinal);
@@ -53,11 +56,6 @@ namespace Pixelive
             if (loaded.Count == 0) return null;
             int width = Math.Max(1, maxX - minX);
             int height = Math.Max(1, maxY - minY);
-            var canvas = new Texture2D(width, height, TextureFormat.RGBA32, false)
-            {
-                filterMode = FilterMode.Point,
-                wrapMode = TextureWrapMode.Clamp,
-            };
             var pixels = new Color32[width * height];
             Texture2D hatMaskTex = null;
             PixeliveTailorHatMask hatMask = default;
@@ -86,6 +84,17 @@ namespace Pixelive
                     clipHair ? hatMask.X - loaded[i].part.X : 0,
                     clipHair ? hatMask.Y - loaded[i].part.Y : 0);
             }
+            if (pixelsPerUnit == TownPpu)
+            {
+                var town = ComposeTown(pixels, width, height, -minX, maxY, dir, character);
+                looks[key] = town;
+                return town;
+            }
+            var canvas = new Texture2D(width, height, TextureFormat.RGBA32, false)
+            {
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Clamp,
+            };
             canvas.SetPixels32(pixels);
             canvas.Apply(false, false);
 
@@ -104,6 +113,59 @@ namespace Pixelive
             owned.Add(sprite);
             looks[key] = look;
             return look;
+        }
+
+        // Bake once per outfit and facing. Keep the planted foot at y=0 and move
+        // the two boot halves in opposition, tapering displacement into the coat.
+        private PixeliveComposedLook ComposeTown(Color32[] source, int w, int h, int origin, int floor, int dir, int character)
+        {
+            const int sample = 4, margin = 10;
+            int width = (w + sample - 1) / sample + margin * 2;
+            int height = (h + sample - 1) / sample + 4;
+            int center = margin + origin / sample;
+            int boot = character == 0 ? 108 : 73;
+            var pivot = new Vector2(center / (float)width, 0f);
+            var frames = new Sprite[5];
+            for (int frame = 0; frame < frames.Length; frame++)
+            {
+                var dst = new Color32[width * height];
+                int swing = frame == 1 ? 1 : frame == 3 ? -1 : 0;
+                int lift = frame == 2 ? 1 : frame == 4 ? -1 : 0;
+                for (int y = 0; y < height; y++)
+                {
+                    int py = y * sample + 2;
+                    float weight = Mathf.Clamp01(1f - py / (float)boot);
+                    int rise = lift == 0 ? 0 : Mathf.RoundToInt(9f * (1f - weight));
+                    for (int x = 0; x < width; x++)
+                    {
+                        int px = (x - center) * sample;
+                        // Sample each source half separately so the rear foot can
+                        // pass behind the front foot without being clipped at x=0.
+                        for (int side = -1; side <= 1; side += 2)
+                        {
+                            int step = swing * side * (dir == 0 || dir == 2 ? 1 : -1);
+                            int sx = origin + px - Mathf.RoundToInt(step * 24f * weight);
+                            int sy = floor + py - rise - (lift == side ? Mathf.RoundToInt(25f * weight) : 0);
+                            if (sx < 0 || sx >= w || sy < 0 || sy >= h) continue;
+                            if ((sx < origin) != (side < 0)) continue;
+                            var pixel = source[sy * w + sx];
+                            if (pixel.a != 0) dst[y * width + x] = pixel;
+                        }
+                    }
+                }
+                var tex = new Texture2D(width, height, TextureFormat.RGBA32, false)
+                    { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
+                tex.SetPixels32(dst);
+                tex.Apply(false, !Application.isEditor);
+                frames[frame] = Sprite.Create(tex, new Rect(0, 0, width, height), pivot, TownPpu / sample, 0, SpriteMeshType.FullRect);
+                owned.Add(tex);
+                owned.Add(frames[frame]);
+            }
+            return new PixeliveComposedLook
+            {
+                Sprite = frames[0], Texture = frames[0].texture, Width = width, Height = height, Pivot = pivot,
+                Walk = new[] { frames[1], frames[2], frames[3], frames[4] }
+            };
         }
 
         public Texture2D ComposeThumbnail(string roleId, PixeliveOutfitLoadout outfit)
@@ -187,14 +249,12 @@ namespace Pixelive
         {
             for (int i = 0; i < owned.Count; i++)
             {
-                if (owned[i] != null) UnityEngine.Object.Destroy(owned[i]);
+                if (owned[i] == null) continue;
+                if (Application.isPlaying) UnityEngine.Object.Destroy(owned[i]);
+                else UnityEngine.Object.DestroyImmediate(owned[i]);
             }
             owned.Clear();
             looks.Clear();
-            foreach (var pair in tintedHair)
-            {
-                if (pair.Value != null) UnityEngine.Object.Destroy(pair.Value);
-            }
             tintedHair.Clear();
             textures.Clear();
         }
@@ -253,7 +313,7 @@ namespace Pixelive
                 if (src == null) return null;
                 tinted = RecolorHair(src, hairColor);
                 tintedHair[tintKey] = tinted;
-                owned.Add(tinted);
+                if (tinted != src) owned.Add(tinted);
                 return tinted;
             }
             return LoadRaw(path);
