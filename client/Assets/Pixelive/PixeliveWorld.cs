@@ -469,6 +469,7 @@ public sealed class PixeliveWorld : MonoBehaviour
             PlaceFallbackObstacle(c, plazaConfig.Project(c.Center), isTree: false);
         }
 
+        var cabins = new Dictionary<Vector2, (Sprite walls, Sprite roof)>();
         // Buildings aligned to server AABB config
         for (int i = 0; i < plazaConfig.RectObstacles.Length; i++)
         {
@@ -495,30 +496,44 @@ public sealed class PixeliveWorld : MonoBehaviour
                     "coffee_shop" => new Color32(218, 196, 178, 255),
                     _ => Color.white,
                 };
+                var front = plazaConfig.Project(r.Center - r.Size * 0.5f);
+                if (!cabins.TryGetValue(r.Size, out var cabin))
+                {
+                    cabin = (PixeliveCabin.Project(artCatalog.CabinWallsBase, r.Size, false),
+                        PixeliveCabin.Project(artCatalog.CabinRoofFade, r.Size, true));
+                    cabins.Add(r.Size, cabin);
+                    rebuildDisposableAssets.Add(cabin.walls.texture);
+                    rebuildDisposableAssets.Add(cabin.walls);
+                    rebuildDisposableAssets.Add(cabin.roof.texture);
+                    rebuildDisposableAssets.Add(cabin.roof);
+                }
                 var wallsGo = new GameObject($"Bld_{r.Id}_Walls");
                 var wallsSr = wallsGo.AddComponent<SpriteRenderer>();
-                wallsSr.sprite = artCatalog.CabinWallsBase;
+                wallsSr.sprite = cabin.walls;
                 wallsSr.color = tint;
-                wallsGo.transform.position = pos;
+                wallsGo.transform.position = front;
                 PixeliveSorting.ApplyDynamic(wallsSr, pos.y, PixeliveSorting.BiasObstacle);
                 worldProps.Add(wallsGo);
 
                 var roofGo = new GameObject($"Bld_{r.Id}_Roof");
                 var roofSr = roofGo.AddComponent<SpriteRenderer>();
-                roofSr.sprite = artCatalog.CabinRoofFade;
+                roofSr.sprite = cabin.roof;
                 roofSr.color = tint;
-                roofGo.transform.position = pos;
+                roofGo.transform.position = front;
                 PixeliveSorting.ApplyDynamic(roofSr, pos.y, PixeliveSorting.BiasForegroundProp);
                 if (r.SupportsOcclusionFade)
                 {
                     var fader = roofGo.AddComponent<PixeliveOcclusionFade>();
-                    fader.Configure(new[] { roofSr }, new Rect(pos.x - 1.15f, pos.y - 0.05f, 2.3f, 1.7f), pos.y, PixeliveOcclusionFade.DefaultFadedAlpha);
+                    float halfWidth = (r.Size.x + r.Size.y) * 0.25f;
+                    fader.Configure(new[] { wallsSr, roofSr },
+                        new Rect(pos.x - halfWidth - 0.3f, pos.y, 2 * halfWidth + 0.6f, 3.8f),
+                        pos.y, PixeliveOcclusionFade.DefaultFadedAlpha);
                     occlusionFaders.Add(fader);
                 }
                 worldProps.Add(roofGo);
 
                 // #11 Cabin warm window light & spill decal
-                Vector3 spillPos = pos + new Vector3(0.25f, -0.35f, 0f);
+                Vector3 spillPos = front + new Vector3(r.Size.x * 0.21f, r.Size.x * 0.105f - 0.18f, 0f);
                 CreatePointLight2D($"Light_Window_{r.Id}", spillPos + new Vector3(0f, 0.55f, 0f), CabinWindowLightColor, 0.85f, 0.35f, 1.6f, 0.55f, worldLightLayers);
                 if (artCatalog.DecalWindowSpill != null)
                 {
@@ -567,7 +582,7 @@ public sealed class PixeliveWorld : MonoBehaviour
             PlaceDecorProp("Prop_Bench_SW", artCatalog.PropBenchSw, new Vector2(-4.5f, 4.5f));
             PlaceDecorProp("Prop_Notice", artCatalog.PropNoticeBoard, new Vector2(-6.5f, -9.0f));
             PlaceDecorProp("Prop_Mailbox", artCatalog.PropMailbox, new Vector2(-0.5f, 7.2f));
-            PlaceDecorProp("Prop_WoodStack", artCatalog.PropWoodStack, new Vector2(-12.8f, -2.0f));
+            PlaceDecorProp("Prop_WoodStack", artCatalog.PropWoodStack, new Vector2(-12.8f, -0.5f));
             PlaceDecorProp("Prop_CandyCane", artCatalog.PropCandyCanePost, new Vector2(7.5f, -2.5f));
             PlaceDecorProp("Prop_SnowballPile", artCatalog.PropSnowballPile, new Vector2(5.5f, 5.5f));
             PlaceDecorProp("Prop_TargetFlag", artCatalog.PropTargetFlag, new Vector2(14.0f, 13.5f));
@@ -1534,6 +1549,9 @@ public sealed class PixeliveWorld : MonoBehaviour
                 Vector3 headWorld = view.Root.transform.position + new Vector3(0f, view.Pose.NameHeight(view.IsSelf), 0f);
                 Vector2 anchorPanel = ui.WorldToPanel(cam, headWorld);
                 float distSq = view.IsSelf ? 0f : (view.LastLogicalPos - selfLogical).sqrMagnitude;
+                var faceTop = ui.WorldToPanel(cam, view.Root.transform.position + Vector3.up * view.Pose.HeadHeight);
+                var faceBottom = ui.WorldToPanel(cam, view.Root.transform.position + Vector3.up * (view.Pose.HeadHeight * 0.48f));
+                float faceRadius = Mathf.Abs(faceBottom.y - faceTop.y) * 0.58f;
                 nicknameInputsScratch.Add(new PixeliveNicknameInput
                 {
                     PlayerId = view.Id,
@@ -1546,6 +1564,7 @@ public sealed class PixeliveWorld : MonoBehaviour
                     IsInteractionTarget = highlightValid && view.Id == interactionHighlightPlayerId,
                     DistanceSqToSelf = distSq,
                     AnchorPanelPos = anchorPanel,
+                    FaceBounds = new Rect(faceTop.x - faceRadius, faceTop.y, 2 * faceRadius, Mathf.Abs(faceBottom.y - faceTop.y)),
                 });
             }
             ui.UpdateWorldNicknames(cam, nicknameInputsScratch);

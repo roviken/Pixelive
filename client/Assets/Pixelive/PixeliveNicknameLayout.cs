@@ -16,6 +16,7 @@ namespace Pixelive
         public bool IsInteractionTarget;
         public float DistanceSqToSelf;
         public Vector2 AnchorPanelPos;
+        public Rect FaceBounds;
         public bool IsExpandedByUser; // hovered or focused -> show full name
     }
 
@@ -151,6 +152,8 @@ namespace Pixelive
                 {
                     item.DistanceSqToSelf = float.MaxValue;
                 }
+                if (IsFinite(item.FaceBounds) && item.FaceBounds.width > 0 && item.FaceBounds.height > 0)
+                    occupiedRects.Add(item.FaceBounds);
                 sortedInputs.Add(item);
             }
 
