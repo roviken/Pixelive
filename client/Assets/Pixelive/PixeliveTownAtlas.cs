@@ -269,16 +269,33 @@ namespace Pixelive
                 }
             }
             if (layers == null) return false;
-            foreach (var sheet in sheets) if (sheet.failed || sheet.texture == null) return false;
+            if (!Ready()) return false;
             pose.External(logical, moving, headHeight);
             body.enabled = false;
             root.SetActive(true);
             return true;
         }
 
+        private bool Ready()
+        {
+            foreach (var sheet in sheets)
+            {
+                if (!sheet.failed && sheet.texture != null) continue;
+                // Keep references for asynchronous recovery but never show stale layers.
+                if (Active)
+                {
+                    root.SetActive(false);
+                    body.enabled = true;
+                    previous = -1;
+                }
+                return false;
+            }
+            return true;
+        }
+
         public void Tick(float dt)
         {
-            if (!root.activeSelf) return;
+            if (!root.activeSelf || !Ready()) return;
             if (group.sortingLayerID != body.sortingLayerID)
             {
                 group.sortingLayerID = body.sortingLayerID;

@@ -23,6 +23,42 @@ def shades(col):
  rgb=ImageColor.getrgb('#'+col)
  return tuple('#'+col for _ in [1])+tuple(tuple(min(255,int(n*v)) for n in rgb) for v in [1.36,.61])
 ink='#261b32'; skin='#ffd4af'; blush='#ed937f'; purple='#57406c'; light='#826090'; dark='#392a50'; gold='#ffbd42'; cream='#ffedbd'
+@lru_cache(None)
+def west_cap(key,w,h):
+ # Draw in the wearer's left profile, with light from upper screen left.
+ im=Image.new('RGBA',(w,h))
+ d=ImageDraw.Draw(im)
+ if key=='f_hat_3':
+  # The right-side tassel is behind the crown. Only the folded tip
+  # and the continuous ochre hatband are visible from the left.
+  edge,base,shade,light='#392051','#8547c6','#5d338e','#ab73df'
+  d.polygon([(10,26),(15,17),(20,9),(27,4),(36,3),(43,6),(47,12),(41,11),(36,10),(39,17),(46,26)],base,edge,2)
+  d.polygon([(31,6),(38,6),(43,9),(34,8),(36,16),(42,24),(34,23)],shade)
+  d.line([(17,18),(22,11),(28,7),(32,6)],light,3)
+  d.polygon([(12,21),(26,19),(41,20),(44,25),(12,26)],'#eac576',edge)
+  d.line([(16,22),(25,21),(31,21)],'#fff0aa',2)
+  d.polygon([(1,27),(9,24),(29,23),(48,24),(55,28),(54,31),(43,30),(30,32),(13,31),(3,33)],shade,edge,2)
+  d.line([(5,28),(16,26),(32,25),(49,27)],base,3)
+  d.line([(7,28),(19,26)],light,1)
+  return im
+ blue=key=='f_hat_1'
+ edge,base,shade,light=(('#283f77','#5884d4','#38599c','#99bcec') if blue else ('#102e29','#2b6951','#1b4636','#438462'))
+ mid=w//2
+ d.pieslice((4,9,w-4,43),180,360,base,edge,2)
+ # Clip by geometry of the rolled cuff, not by sampling an east cell.
+ d.polygon([(mid+3,11),(w-11,15),(w-6,22),(w-5,28),(mid+9,25)],shade)
+ for x in range(10,w-8,6):
+  d.line([(mid+(x-mid)//2,13),(x,21),(x-1,26)],light if x<mid else shade,2)
+ if blue:
+  for x in range(8,w-7,7):
+   d.line([(x,20),(x+3,17),(x+6,20),(x+3,23),(x,20)],'#f6faff',2)
+ d.rounded_rectangle((2,24,w-3,h-2),4,shade,edge,2)
+ d.line([(6,26),(mid,25),(w-7,26)],base,2)
+ for x in range(6,w-5,4):d.line([(x,28),(x,h-5)],light if x<mid else base,1)
+ d.ellipse((mid-4,2,mid+10,14),'#f6faff' if blue else light,edge,2)
+ d.ellipse((mid-1,4,mid+5,9),'#ffffff' if blue else '#72ae80')
+ return im
+
 def draw(row,f,sex,style):
  girl=sex=='f'
  ids=[sex+'_'+k+'_'+str(0 if k in ('body','face') else style) for k in ['body','shoe','coat','face','hair','hat','pin']]+['u_'+k+'_'+str(style) for k in ['scarf','glass','bag']]
@@ -213,12 +249,7 @@ def draw(row,f,sex,style):
  # Caps, barrettes and knapsacks retain the V3 pixel motifs.
  hw,hh=([(50,31),(50,36),(51,39),(58,36),(51,36),(31,21)] if girl else [(49,25),(49,26),(51,40),(48,35),(51,35),(51,26)])[style]
  hy=H-([28,35,30,36,35,34] if girl else [26,27,30,34,34,27])[style]
- cap=chip(ids[5],view,hw,hh)
- if girl and style==3 and row==6:
-  # The hanging cord is sewn on the far side in west profile.
-  # Keep the curled crown and hide the hanging bead behind it.
-  cap=cap.copy()
-  cap.paste((0,0,0,0),(46,10,56,18))
+ cap=west_cap(ids[5],hw,hh) if row==6 and ids[5] in ('f_hat_3','f_hat_1','m_hat_3') else chip(ids[5],view,hw,hh)
  parts[5].alpha_composite(cap,(X-hw//2+round(dx*2),hy))
  if row in [0,1,2,3,4]:
   px=[X+6,X-1,X-12,X-21,X-22][row]

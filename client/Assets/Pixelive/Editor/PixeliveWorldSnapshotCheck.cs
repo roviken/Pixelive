@@ -113,6 +113,18 @@ public static class PixeliveWorldSnapshotCheck
             Sample(0, 0);
             if (Atlas(0).Frame != 32) throw new Exception("Stopped facing");
         }
+        // Simulate one unavailable sheet on an already active, unchanged outfit.
+        var activeSheets = (IList)typeof(PixeliveAtlasActor).GetField("sheets", flags).GetValue(Atlas(0));
+        var missing = activeSheets[0];
+        var failed = missing.GetType().GetField("failed");
+        var body = (SpriteRenderer)views["p0"].GetType().GetField("Body").GetValue(views["p0"]);
+        failed.SetValue(missing, true);
+        Sample(0, 0);
+        if (Atlas(0).Active || !body.enabled) throw new Exception("Stale active atlas");
+        failed.SetValue(missing, false);
+        Sample(0, 0);
+        if (!Ready() || body.enabled) throw new Exception("Missing sheet recovery failed");
+        Debug.Log("World JSON: active layer failure restored fallback, then recovered");
         Dress(1);
         Sample(0, 0);
         Dress(2);

@@ -55,6 +55,11 @@ public static class PixeliveSceneCheck
         if (library == null) throw new Exception("Missing Town8 manifest");
         library.TestTexture = path => Resources.Load<Texture2D>(path);
         var atlas = new PixeliveAtlasActor(library, pose, player);
+        var peerPose = new PixeliveTownActor(queue, Vector2.zero, peer, peer.gameObject.AddComponent<PixeliveSpriteAnimator>(), null);
+        var peerAtlas = new PixeliveAtlasActor(library, peerPose, peer);
+        string peerWire = PixeliveAppearanceCatalog.EncodeCompact("girl", PixeliveAppearanceCatalog.DefaultOutfit(1));
+        if (!peerAtlas.Snapshot(Vector2.zero, config, "girl", peerWire) || !peerAtlas.Active || peer.enabled)
+            throw new Exception("Female companion fell back");
         var boy = PixeliveAppearanceCatalog.DefaultOutfit(0);
         string role = "boy";
         string wire = PixeliveAppearanceCatalog.EncodeCompact(role, boy);
@@ -74,6 +79,9 @@ public static class PixeliveSceneCheck
             peer.transform.position = feet + new Vector3(0.55f, -0.37f, 0);
             PixeliveSorting.ApplyDynamic(player, feet.y, PixeliveSorting.BiasLocalActor);
             PixeliveSorting.ApplyDynamic(peer, peer.transform.position.y, PixeliveSorting.BiasRemoteActor);
+            var peerFeet = peer.transform.position;
+            peerAtlas.Tick(0);
+            peer.transform.position = peerFeet;
             atlas.Tick(0);
             player.transform.position = feet;
             UnityEngine.Rendering.SortingGroup.UpdateAllSortingGroups();
@@ -213,6 +221,8 @@ public static class PixeliveSceneCheck
                 if (atlas.Frame != row * 12 + 8) throw new Exception("Idle " + role + row);
             }
         }
+        peerAtlas.Dispose();
+        peerPose.Dispose();
         atlas.Dispose();
         pose.Dispose();
         queue.Dispose();

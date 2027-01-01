@@ -26,6 +26,14 @@ def check(root):
         with Image.open(root / (path[6:] + ".png")) as image:
             if image.size != (12 * w, 8 * h) or "A" not in image.getbands():
                 raise ValueError(f"{path} requires RGBA grid 12 x 8")
+            if len(entries) == 82:
+                for east in (1, 2, 3):
+                    for col in range(12):
+                        def cell(row):
+                            return image.crop((col*w, row*h, (col+1)*w, (row+1)*h))
+                        a, b = cell(east), cell(8-east)
+                        if a.getbbox() and a.transpose(Image.Transpose.FLIP_LEFT_RIGHT).tobytes() == b.tobytes():
+                            raise ValueError(f"reflected pose {path} row {east} column {col}")
             if not image.getchannel("A").getbbox():
                 raise ValueError(f"{path} is fully transparent")
     # IDs and per-row Z order must allow any V3 combination, not only default cards.
