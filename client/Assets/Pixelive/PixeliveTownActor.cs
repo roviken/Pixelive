@@ -138,6 +138,26 @@ namespace Pixelive
             }
         }
 
+        public void External(Vector2 logical, bool moving, float height)
+        {
+            if (key != null)
+            {
+                queue.Cancel(this);
+                queue.Composer.ReleaseTown(look);
+                look = null;
+                key = null;
+                stride = default;
+            }
+            if (animator.enabled)
+            {
+                animator.enabled = false;
+                animator.Initialize(null, null);
+            }
+            LastLogicalPos = logical;
+            phase = moving ? 0 : -1;
+            SetHeight(height);
+        }
+
         internal void UseFallback()
         {
             queue.Composer.ReleaseTown(look);

@@ -7,6 +7,9 @@ public static class PixeliveTownWalkCheck
 {
     public static void Run()
     {
+#if UNITY_EDITOR
+        PixeliveAtlasCheck.Run();
+#endif
         foreach (PixeliveFacing facing in Enum.GetValues(typeof(PixeliveFacing)))
         {
             bool east = facing == PixeliveFacing.SE || facing == PixeliveFacing.NE;

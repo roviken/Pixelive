@@ -1,0 +1,302 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace Pixelive
+{
+    [Serializable]
+    public sealed class PixeliveTownAtlas
+    {
+        public int cellWidth = 96, cellHeight = 144, footX = 48, footY = 132;
+        public float ppu = 144, cycle = 0.8f, idleFps = 4;
+        public Layer[] layers;
+
+        [Serializable]
+        public sealed class Layer
+        {
+            public string item, path;
+            public int order;
+            public int[] orderByDirection;
+            public bool dye;
+            public int top;
+            public int Order(int row) => orderByDirection?.Length == 8 ? orderByDirection[row] : order;
+        }
+
+        public void Validate()
+        {
+            if (cellWidth < 1 || cellHeight < 1 || cellWidth > 4096 / 12 || cellHeight > 4096 / 8 ||
+                footX <= 0 || footX >= cellWidth || footY <= 0 || footY > cellHeight ||
+                !(ppu > 0 && cycle > 0 && idleFps > 0) || layers == null || layers.Length == 0)
+                throw new ArgumentException("Invalid town atlas geometry");
+            var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var l in layers)
+                if (l == null || string.IsNullOrWhiteSpace(l.item) || string.IsNullOrWhiteSpace(l.path) ||
+                    !l.path.StartsWith("Town8/", StringComparison.Ordinal) || l.path.Contains("..") || !paths.Add(l.path) ||
+                    l.top < 0 || l.top >= footY ||
+                    (l.orderByDirection != null && l.orderByDirection.Length != 0 && l.orderByDirection.Length != 8))
+                    throw new ArgumentException("Invalid or duplicate Town8 layer");
+        }
+
+        public bool Fits(Texture2D tex) => tex != null && tex.width == cellWidth * 12 && tex.height == cellHeight * 8;
+        public Rect Cell(int row, int col) => new Rect(col * cellWidth, (7 - row) * cellHeight, cellWidth, cellHeight);
+        public Vector2 Pivot => new Vector2((float)footX / cellWidth, 1f - (float)footY / cellHeight);
+
+        public List<Layer> Resolve(string role, PixeliveOutfitLoadout outfit)
+        {
+            int c = PixeliveAppearanceCatalog.CharacterIndex(role);
+            var required = new HashSet<string> { PixeliveAppearanceCatalog.BodyId(c), PixeliveAppearanceCatalog.FaceId(c) };
+            for (int slot = 0; slot < 8; slot++)
+            {
+                int style = outfit.GetSlot(slot);
+                if (style >= 0) required.Add(PixeliveAppearanceCatalog.ItemId(c, slot, style));
+                else if (slot == 4) required.Add(PixeliveAppearanceCatalog.UnderwearCoatId(c));
+                else if (slot == 6) required.Add(PixeliveAppearanceCatalog.UnderwearShoeId(c));
+            }
+            var selected = new List<Layer>();
+            foreach (string item in required)
+            {
+                int before = selected.Count;
+                foreach (var layer in layers) if (layer.item == item) selected.Add(layer);
+                if (selected.Count == before) return null;
+            }
+            for (int row = 0; row < 8; row++)
+            {
+                var orders = new HashSet<int>();
+                foreach (var layer in selected) if (!orders.Add(layer.Order(row))) return null;
+            }
+            return selected;
+        }
+    }
+
+    public struct PixeliveAtlasMotion
+    {
+        public int Row { get; private set; }
+        public int Column { get; private set; }
+        private float distance, idle;
+        private bool moving, initialized;
+
+        public void Snapshot(Vector3 screen, bool walking, float cycle)
+        {
+            if (!initialized) { Row = 3; Column = 8; initialized = true; }
+            if (!walking)
+            {
+                if (moving) { Column = 8; idle = 0; distance = 0; }
+                moving = false;
+                return;
+            }
+            Row = ((int)Math.Floor(Math.Atan2(screen.x, screen.y) * 4 / Math.PI + 0.5) + 8) % 8;
+            distance = (distance + screen.magnitude) % cycle;
+            Column = Math.Min(7, (int)(distance * 8 / cycle));
+            moving = true;
+        }
+
+        public void Tick(float dt, float fps)
+        {
+            if (moving) return;
+            idle = (idle + dt * fps) % 4;
+            Column = 8 + (int)idle;
+        }
+    }
+
+    // A room shares one lazily sliced texture per active layer.
+    public sealed class PixeliveAtlasLibrary : IDisposable
+    {
+        public readonly PixeliveTownAtlas Spec;
+        internal sealed class Sheet
+        {
+            public int users;
+            public Texture2D texture;
+            public bool failed;
+            public readonly Sprite[] cells = new Sprite[96];
+        }
+        private readonly Dictionary<string, Sheet> sheets = new Dictionary<string, Sheet>();
+        private ResourceRequest loading;
+        private string loadingPath;
+
+        public PixeliveAtlasLibrary(PixeliveTownAtlas spec) { spec.Validate(); Spec = spec; }
+
+#if UNITY_EDITOR
+        // Allows the editor check to exercise actual Unity renderers without shipping test art.
+        public Func<string, Texture2D> TestTexture;
+#endif
+
+        public static PixeliveAtlasLibrary Load()
+        {
+            var json = Resources.Load<TextAsset>("Town8/manifest");
+            if (json == null) return null;
+            try { return new PixeliveAtlasLibrary(JsonUtility.FromJson<PixeliveTownAtlas>(json.text)); }
+            catch (Exception ex) { Debug.LogWarning("Town8 manifest ignored: " + ex.Message); return null; }
+        }
+
+        internal Sheet Acquire(string path)
+        {
+            if (!sheets.TryGetValue(path, out var sheet))
+            {
+                sheets[path] = sheet = new Sheet();
+#if UNITY_EDITOR
+                if (TestTexture != null) sheet.texture = TestTexture(path);
+#endif
+            }
+            sheet.users++;
+            return sheet;
+        }
+
+        internal void Release(string path)
+        {
+            if (!sheets.TryGetValue(path, out var sheet) || --sheet.users > 0) return;
+            sheets.Remove(path);
+            Free(sheet);
+        }
+
+        private void Free(Sheet sheet)
+        {
+            foreach (var cell in sheet.cells)
+            {
+                if (cell == null) continue;
+                if (Application.isPlaying) UnityEngine.Object.Destroy(cell);
+                else UnityEngine.Object.DestroyImmediate(cell);
+            }
+#if UNITY_EDITOR
+            if (TestTexture != null) return;
+#endif
+            if (sheet.texture != null) Resources.UnloadAsset(sheet.texture);
+        }
+
+        public void Tick()
+        {
+            if (loading != null)
+            {
+                if (!loading.isDone) return;
+                var texture = loading.asset as Texture2D;
+                if (sheets.TryGetValue(loadingPath, out var sheet))
+                {
+                    sheet.failed = !Spec.Fits(texture);
+                    if (!sheet.failed) sheet.texture = texture;
+                    else Debug.LogWarning("Unavailable or invalid 12x8 atlas " + loadingPath);
+                }
+                if (texture != null && (!sheets.ContainsKey(loadingPath) || !Spec.Fits(texture)))
+                    Resources.UnloadAsset(texture);
+                loading = null;
+            }
+            foreach (var pair in sheets)
+            {
+                if (pair.Value.texture != null || pair.Value.failed) continue;
+                loadingPath = pair.Key;
+                loading = Resources.LoadAsync<Texture2D>(loadingPath);
+                return;
+            }
+        }
+
+        public void Dispose()
+        {
+            foreach (var sheet in sheets.Values) Free(sheet);
+            sheets.Clear();
+        }
+    }
+
+    public sealed class PixeliveAtlasActor : IDisposable
+    {
+        private readonly PixeliveAtlasLibrary library;
+        private readonly PixeliveTownActor pose;
+        private readonly SpriteRenderer body;
+        private readonly GameObject root;
+        private readonly SortingGroup group;
+        private readonly List<SpriteRenderer> renderers = new List<SpriteRenderer>();
+        private readonly List<PixeliveAtlasLibrary.Sheet> sheets = new List<PixeliveAtlasLibrary.Sheet>();
+        private List<PixeliveTownAtlas.Layer> layers;
+        private string outfitKey;
+        private PixeliveAtlasMotion motion;
+        private float headHeight;
+        private int previous = -1;
+
+        public PixeliveAtlasActor(PixeliveAtlasLibrary library, PixeliveTownActor pose, SpriteRenderer body)
+        {
+            this.library = library;
+            this.pose = pose;
+            this.body = body;
+            root = new GameObject("Town8");
+            root.transform.SetParent(body.transform, false);
+            group = root.AddComponent<SortingGroup>();
+            root.SetActive(false);
+        }
+
+        public bool Snapshot(Vector2 logical, PixelivePlazaConfig plaza, string role, string appearance)
+        {
+            var delta = logical - pose.LastLogicalPos;
+            bool moving = delta.sqrMagnitude > 0.0001f;
+            motion.Snapshot(plaza.Project(delta), moving, library.Spec.cycle);
+            string key = role + "|" + appearance;
+            if (outfitKey != key)
+            {
+                outfitKey = key;
+                var outfit = PixeliveAppearanceCatalog.ResolveNetworkOutfit(role, appearance);
+                var next = library.Spec.Resolve(role, outfit);
+                // Acquire before releasing to preserve unchanged sheets on a wardrobe edit.
+                var acquired = new List<PixeliveAtlasLibrary.Sheet>();
+                if (next != null) foreach (var layer in next) acquired.Add(library.Acquire(layer.path));
+                ReleaseLayers();
+                layers = next;
+                if (layers != null)
+                {
+                    headHeight = 0;
+                    foreach (var layer in layers)
+                    {
+                        sheets.Add(acquired[sheets.Count]);
+                        int index = sheets.Count - 1;
+                        if (index == renderers.Count)
+                        {
+                            var child = new GameObject("Layer");
+                            child.transform.SetParent(root.transform, false);
+                            renderers.Add(child.AddComponent<SpriteRenderer>());
+                        }
+                        var renderer = renderers[index];
+                        renderer.enabled = true;
+                        renderer.color = layer.dye ? (Color)PixeliveAppearanceCatalog.HairPalette[outfit.Color] : Color.white;
+                        headHeight = Mathf.Max(headHeight, (library.Spec.footY - layer.top) / library.Spec.ppu + 0.05f);
+                    }
+                }
+            }
+            if (layers == null) return false;
+            foreach (var sheet in sheets) if (sheet.failed || sheet.texture == null) return false;
+            pose.External(logical, moving, headHeight);
+            body.enabled = false;
+            root.SetActive(true);
+            return true;
+        }
+
+        public void Tick(float dt)
+        {
+            if (!root.activeSelf) return;
+            group.sortingLayerID = body.sortingLayerID;
+            group.sortingOrder = body.sortingOrder;
+            var spec = library.Spec;
+            motion.Tick(dt, spec.idleFps);
+            int index = motion.Row * 12 + motion.Column;
+            if (index == previous) return;
+            previous = index;
+            for (int i = 0; i < sheets.Count; i++)
+            {
+                var sheet = sheets[i];
+                if (sheet.cells[index] == null)
+                    sheet.cells[index] = Sprite.Create(sheet.texture, spec.Cell(motion.Row, motion.Column),
+                        spec.Pivot, spec.ppu, 0, SpriteMeshType.FullRect);
+                renderers[i].sprite = sheet.cells[index];
+                renderers[i].sortingOrder = layers[i].Order(motion.Row);
+            }
+        }
+
+        private void ReleaseLayers()
+        {
+            root.SetActive(false);
+            body.enabled = true;
+            previous = -1;
+            foreach (var renderer in renderers) { renderer.sprite = null; renderer.enabled = false; }
+            if (layers != null) foreach (var layer in layers) library.Release(layer.path);
+            layers = null;
+            sheets.Clear();
+        }
+
+        public void Dispose() => ReleaseLayers();
+    }
+}

@@ -40,6 +40,7 @@ public sealed class PixeliveWorld : MonoBehaviour
         public SpriteRenderer Shadow;
         public SpriteRenderer SelfMarker;
         public PixeliveTownActor Pose;
+        public PixeliveAtlasActor Atlas;
         public Vector2 LastLogicalPos => Pose.LastLogicalPos;
         public string Appearance;
     }
@@ -78,6 +79,7 @@ public sealed class PixeliveWorld : MonoBehaviour
     private IPixeliveRoleVisualProvider visualProvider;
     private PixeliveTailorComposer tailorComposer;
     private PixeliveTownQueue townQueue;
+    private PixeliveAtlasLibrary atlasLibrary;
     private PixeliveUiController ui;
     private PixeliveAudioManager audioManager;
     private PixeliveSnowfallVfx snowfallVfx;
@@ -197,6 +199,7 @@ public sealed class PixeliveWorld : MonoBehaviour
         visualProvider = new PixelivePlaceholderVisualProvider(blockSprite, artCatalog);
         tailorComposer = new PixeliveTailorComposer();
         townQueue = new PixeliveTownQueue(tailorComposer);
+        atlasLibrary = PixeliveAtlasLibrary.Load();
 
         cam = Camera.main;
         if (cam != null)
@@ -1192,6 +1195,7 @@ public sealed class PixeliveWorld : MonoBehaviour
     {
         foreach (var view in actors.Values)
         {
+            view.Atlas?.Dispose();
             view.Pose.Dispose();
             if (view.Root != null) Destroy(view.Root);
         }
@@ -1269,7 +1273,8 @@ public sealed class PixeliveWorld : MonoBehaviour
             view.Appearance = p.appearance;
 
             Vector2 logical = new Vector2(p.x, p.y);
-            view.Pose.Snapshot(logical, plazaConfig, p.roleId, p.appearance, visualProvider.Resolve(p.roleId));
+            if (view.Atlas == null || !view.Atlas.Snapshot(logical, plazaConfig, p.roleId, p.appearance))
+                view.Pose.Snapshot(logical, plazaConfig, p.roleId, p.appearance, visualProvider.Resolve(p.roleId));
 
             Vector3 worldPos = plazaConfig.Project(logical);
             view.Root.transform.position = worldPos;
@@ -1303,6 +1308,7 @@ public sealed class PixeliveWorld : MonoBehaviour
                 interactionHighlightUntil = 0f;
             }
             ui.CancelSpeaker(removedId);
+            actors[removedId].Atlas?.Dispose();
             actors[removedId].Pose.Dispose();
             Destroy(actors[removedId].Root);
             actors.Remove(removedId);
@@ -1421,6 +1427,7 @@ public sealed class PixeliveWorld : MonoBehaviour
             PixeliveSorting.ApplyBand(marker, PixeliveSorting.LayerWorldUi, PixeliveSorting.WorldUiOrder);
         }
 
+        var pose = new PixeliveTownActor(townQueue, new Vector2(player.x, player.y), body, animator, marker);
         return new ActorView
         {
             Id = player.id,
@@ -1433,7 +1440,8 @@ public sealed class PixeliveWorld : MonoBehaviour
             Body = body,
             Shadow = shadow,
             SelfMarker = marker,
-            Pose = new PixeliveTownActor(townQueue, new Vector2(player.x, player.y), body, animator, marker),
+            Pose = pose,
+            Atlas = atlasLibrary == null ? null : new PixeliveAtlasActor(atlasLibrary, pose, body),
             Appearance = player.appearance,
         };
     }
@@ -1452,6 +1460,9 @@ public sealed class PixeliveWorld : MonoBehaviour
 
         if (room == null || stateMachine.State != PixeliveAppState.InTown) return;
 
+        atlasLibrary?.Tick();
+        if (atlasLibrary != null)
+            foreach (var actor in actors.Values) actor.Atlas?.Tick(Time.unscaledDeltaTime);
         townQueue.Tick();
 
         // B1: Heartbeat watchdog using clamped per-frame delta so WebGL background tabs
@@ -1736,6 +1747,7 @@ public sealed class PixeliveWorld : MonoBehaviour
         SafeLeave(room);
         room = null;
         ui?.Dispose();
+        atlasLibrary?.Dispose();
         townQueue?.Dispose();
         tailorComposer?.Dispose();
         DisposeRuntimeAssets();
