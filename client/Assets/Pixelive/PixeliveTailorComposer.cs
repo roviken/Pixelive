@@ -43,6 +43,11 @@ namespace Pixelive
             PixeliveFacing facing, PixeliveComposedLook previous)
         {
             var next = ComposeCore(role, outfit, facing, TownPpu);
+            return Retain(next, previous);
+        }
+
+        internal PixeliveComposedLook Retain(PixeliveComposedLook next, PixeliveComposedLook previous)
+        {
             if (next == previous) return next;
             if (next != null)
             {
@@ -54,9 +59,22 @@ namespace Pixelive
             return next;
         }
 
+        internal void TrimTints()
+        {
+            // Called after completion or cancellation, never during layer reads.
+            while (tintOrder.Count > 32)
+            {
+                string oldest = tintOrder.Dequeue();
+                var tint = tintedHair[oldest];
+                tintedHair.Remove(oldest);
+                if (Application.isPlaying) UnityEngine.Object.Destroy(tint);
+                else UnityEngine.Object.DestroyImmediate(tint);
+            }
+        }
+
         public void ReleaseTown(PixeliveComposedLook look)
         {
-            if (look == null || --look.Users > 0) return;
+            if (look == null || look.Users <= 0 || --look.Users > 0) return;
             look.IdleNode = idleTown.AddLast(look);
             if (idleTown.Count <= IdleTownLimit) return;
             var victim = idleTown.First.Value;
@@ -96,22 +114,40 @@ namespace Pixelive
 
         private PixeliveComposedLook ComposeCore(string roleId, PixeliveOutfitLoadout outfit, PixeliveFacing facing, float pixelsPerUnit)
         {
+            PixeliveComposedLook result = null;
+            foreach (var step in Build(roleId, outfit, facing, pixelsPerUnit, 0, value => result = value)) { }
+            if (pixelsPerUnit == TownPpu) TrimTints();
+            return result;
+        }
+
+        internal static string TownKey(string role, PixeliveOutfitLoadout outfit, PixeliveFacing facing, int axis)
+            => role + "|" + PixeliveAppearanceCatalog.EncodeCompact(role, outfit) + "|" + facing + "|" + axis;
+
+        internal PixeliveComposedLook Cached(string key)
+            => looks.TryGetValue(key, out var look) && look.Sprite != null ? look : null;
+
+        internal IEnumerable<int> Build(string roleId, PixeliveOutfitLoadout outfit, PixeliveFacing facing,
+            float pixelsPerUnit, int axis, Action<PixeliveComposedLook> complete)
+        {
             int character = PixeliveAppearanceCatalog.CharacterIndex(roleId);
             var clean = PixeliveAppearanceCatalog.SanitizeOutfit(character, outfit);
             int dir = PixeliveAppearanceCatalog.FacingToPrototypeDir(facing);
-            string key = character + "|" + PixeliveAppearanceCatalog.EncodeCompact(roleId, clean) + "|" + dir + "|" + pixelsPerUnit.ToString("0.###");
-            if (looks.TryGetValue(key, out var cached) && cached != null && cached.Sprite != null)
-                return cached;
+            string key = TownKey(roleId, clean, facing, axis);
+            if (pixelsPerUnit != TownPpu) key += "|preview|" + pixelsPerUnit;
+            var cached = Cached(key);
+            if (cached != null) { complete(cached); yield break; }
 
             var parts = CollectParts(character, clean, dir);
             parts.Sort((a, b) => a.Z.CompareTo(b.Z));
-            if (parts.Count == 0) return null;
+            if (parts.Count == 0) yield break;
 
             int minX = int.MaxValue, minY = int.MaxValue, maxX = int.MinValue, maxY = int.MinValue;
             var loaded = new List<(PixeliveTailorLayerPart part, Texture2D tex)>(parts.Count);
             for (int i = 0; i < parts.Count; i++)
             {
+                yield return 0;
                 var tex = LoadPartTexture(parts[i].Path, IsHairPath(parts[i].Path) ? clean.Color : -1);
+                if (tex == null && pixelsPerUnit == TownPpu) yield break;
                 if (tex == null) continue;
                 loaded.Add((parts[i], tex));
                 minX = Math.Min(minX, parts[i].X);
@@ -120,7 +156,7 @@ namespace Pixelive
                 maxY = Math.Max(maxY, parts[i].Y + tex.height);
             }
 
-            if (loaded.Count == 0) return null;
+            if (loaded.Count == 0) yield break;
             int width = Math.Max(1, maxX - minX);
             int height = Math.Max(1, maxY - minY);
             var pixels = new Color32[width * height];
@@ -139,8 +175,9 @@ namespace Pixelive
             }
             for (int i = 0; i < loaded.Count; i++)
             {
+                yield return 0;
                 bool clipHair = useHatMask && IsHairPath(loaded[i].part.Path);
-                Blit(
+                foreach (var row in Blit(
                     pixels,
                     width,
                     height,
@@ -149,25 +186,18 @@ namespace Pixelive
                     loaded[i].part.Y - minY,
                     clipHair ? hatMaskTex : null,
                     clipHair ? hatMask.X - loaded[i].part.X : 0,
-                    clipHair ? hatMask.Y - loaded[i].part.Y : 0);
+                    clipHair ? hatMask.Y - loaded[i].part.Y : 0, pixelsPerUnit == TownPpu)) yield return row;
             }
             if (pixelsPerUnit == TownPpu)
             {
-                var town = ComposeTown(pixels, width, height, -minX, dir, character);
-                // Tints have already been copied into the pose, so eviction cannot
-                // invalidate a live sprite or a layer being read by Blit.
-                while (tintOrder.Count > 32)
-                {
-                    string oldest = tintOrder.Dequeue();
-                    var tint = tintedHair[oldest];
-                    tintedHair.Remove(oldest);
-                    if (Application.isPlaying) UnityEngine.Object.Destroy(tint);
-                    else UnityEngine.Object.DestroyImmediate(tint);
-                }
+                PixeliveComposedLook town = null;
+                foreach (var step in BakeFrames(pixels, width, height, -minX, dir, character, axis, value => town = value))
+                    yield return step;
                 town.TownKey = key;
                 TownBakeCount++;
                 looks[key] = town;
-                return town;
+                complete(town);
+                yield break;
             }
             var canvas = new Texture2D(width, height, TextureFormat.RGBA32, false)
             {
@@ -191,12 +221,13 @@ namespace Pixelive
             owned.Add(canvas);
             owned.Add(sprite);
             looks[key] = look;
-            return look;
+            complete(look);
         }
 
         // Bake once per outfit and facing. Keep the planted foot at y=0 and move
         // the two boot halves in opposition, tapering displacement into the coat.
-        private PixeliveComposedLook ComposeTown(Color32[] source, int w, int h, int origin, int dir, int character)
+        private IEnumerable<int> BakeFrames(Color32[] source, int w, int h, int origin, int dir, int character,
+            int axis, Action<PixeliveComposedLook> complete)
         {
             const int sample = 4, margin = 10;
             int width = (w + sample - 1) / sample + margin * 2;
@@ -206,56 +237,89 @@ namespace Pixelive
             int floor = 0;
             while (floor < source.Length && source[floor].a <= 64) floor++;
             floor /= w;
+            int SoleRow(int from, int to)
+            {
+                for (int y = floor; y < Math.Min(h, floor + 4); y++)
+                    for (int x = from; x < to; x++)
+                        if (source[y * w + x].a > 64) return y;
+                return floor;
+            }
+            int leftSole = SoleRow(0, origin), rightSole = SoleRow(origin, w);
             int top = 0;
             int boot = character == 0 ? 108 : 73;
             var pivot = new Vector2(center / (float)width, 0f);
             var frames = new Sprite[5];
-            for (int frame = 0; frame < frames.Length; frame++)
+            bool handedOff = false;
+            try
             {
-                var dst = new Color32[width * height];
-                int swing = frame == 1 ? 1 : frame == 3 ? -1 : 0;
-                int lift = frame == 2 ? -1 : frame == 4 ? 1 : 0;
-                int near = swing == 0 ? 1 : PixeliveTownStride.NearSide(dir, swing);
-                int east = dir == 0 || dir == 2 ? 1 : -1;
-                for (int y = 0; y < height; y++)
+                for (int frame = 0; frame < frames.Length; frame++)
                 {
-                    int py = y * sample + sample / 2;
-                    float weight = Mathf.Clamp01(1f - py / (float)boot);
-                    int rise = lift == 0 ? 0 : Mathf.RoundToInt(9f * (1f - weight));
-                    // Draw the far half first. Both halves share one row above the ankle.
-                    for (int pass = 0; pass < 2; pass++)
+                    yield return 1;
+                    var dst = new Color32[width * height];
+                    int swing = frame == 1 ? 1 : frame == 3 ? -1 : 0;
+                    int lift = frame == 2 ? -1 : frame == 4 ? 1 : 0;
+                    // During passing, the previously trailing boot moves through the center.
+                    int near = frame == 0 ? 1 : PixeliveTownStride.NearSide(dir, swing == 0 ? lift : swing);
+                    int reach = axis == 2 ? 5 : axis == 1 ? 28 : 24;
+                    int depth = axis == 2 ? 20 : axis == 1 ? 0 : 10;
+                    int east = dir == 0 || dir == 2 ? 1 : -1;
+                    for (int y = 0; y < height; y++)
                     {
-                        int side = pass == 0 ? -near : near;
-                        int offset = Mathf.RoundToInt(swing * side * east * 24f * weight);
-                        int sy = floor + py - rise - (lift == side ? Mathf.RoundToInt(25f * weight) : 0);
-                        if (sy < 0 || sy >= h) continue;
-                        int start = side < 0 ? 0 : origin;
-                        int end = side < 0 ? origin : w;
-                        int first = center + Mathf.CeilToInt((start - origin + offset - 2) / (float)sample);
-                        for (int x = first; x < width; x++)
+                        if (y % 32 == 0) yield return 0;
+                        int py = y * sample;
+                        float weight = Mathf.Clamp01(1f - py / (float)boot);
+                        int rise = lift == 0 ? 0 : Mathf.RoundToInt(9f * (1f - weight));
+                        // Draw the far half first. Both halves share one row above the ankle.
+                        for (int pass = 0; pass < 2; pass++)
                         {
-                            int sx = origin + (x - center) * sample + 2 - offset;
-                            if (sx >= end) break;
-                            if (x < 0 || sx < 0 || sx >= w) continue;
-                            var pixel = source[sy * w + sx];
-                            if (pixel.a == 0) continue;
-                            dst[y * width + x] = pixel;
-                            if (pixel.a > 64) top = Math.Max(top, y + 1);
+                            int side = pass == 0 ? -near : near;
+                            int reachX = swing * side * east * reach;
+                            if (lift == side) reachX = -side * 12;
+                            int offset = Mathf.RoundToInt(reachX * weight);
+                            int heightOffset = lift == side ? 26 : swing != 0 && side != near ? depth : 0;
+                            int sole = side < 0 ? leftSole : rightSole;
+                            int sy = floor + py - rise + Mathf.RoundToInt((sole - floor - heightOffset) * weight);
+                            if (sy < 0 || sy >= h) continue;
+                            int start = side < 0 ? 0 : origin;
+                            int end = side < 0 ? origin : w;
+                            int first = center + Mathf.CeilToInt((start - origin + offset - (y == 0 ? 3 : 2)) / (float)sample);
+                            for (int x = first; x < width; x++)
+                            {
+                                int sx = origin + (x - center) * sample + 2 - offset;
+                                if (sx >= end + (y == 0 ? 2 : 0)) break;
+                                if (x < 0) continue;
+                                var pixel = source[sy * w + Mathf.Clamp(sx, start, end - 1)];
+                                // A narrow outsole can fall between horizontal sample centers.
+                                if (y == 0)
+                                {
+                                    for (int col = Math.Max(start, sx - 2); col < Math.Min(end, sx + 2); col++)
+                                        if (source[sy * w + col].a > pixel.a) pixel = source[sy * w + col];
+                                }
+                                if (pixel.a == 0) continue;
+                                dst[y * width + x] = pixel;
+                                if (pixel.a > 64) top = Math.Max(top, y + 1);
+                            }
                         }
                     }
+                    var tex = new Texture2D(width, height, TextureFormat.RGBA32, false)
+                        { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
+                    tex.SetPixels32(dst);
+                    tex.Apply(false, !Application.isEditor);
+                    frames[frame] = Sprite.Create(tex, new Rect(0, 0, width, height), pivot, TownPpu / sample, 0, SpriteMeshType.FullRect);
                 }
-                var tex = new Texture2D(width, height, TextureFormat.RGBA32, false)
-                    { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
-                tex.SetPixels32(dst);
-                tex.Apply(false, !Application.isEditor);
-                frames[frame] = Sprite.Create(tex, new Rect(0, 0, width, height), pivot, TownPpu / sample, 0, SpriteMeshType.FullRect);
+                complete(new PixeliveComposedLook
+                {
+                    HeadHeight = top * sample / TownPpu + 0.05f,
+                    Sprite = frames[0], Texture = frames[0].texture, Width = width, Height = height, Pivot = pivot,
+                    Walk = new[] { frames[1], frames[2], frames[3], frames[4] }
+                });
+                handedOff = true;
             }
-            return new PixeliveComposedLook
+            finally
             {
-                HeadHeight = top * sample / TownPpu + 0.05f,
-                Sprite = frames[0], Texture = frames[0].texture, Width = width, Height = height, Pivot = pivot,
-                Walk = new[] { frames[1], frames[2], frames[3], frames[4] }
-            };
+                if (!handedOff)
+                    foreach (var frame in frames) DestroyFrame(frame);
+            }
         }
 
         public Texture2D ComposeThumbnail(string roleId, PixeliveOutfitLoadout outfit)
@@ -297,7 +361,7 @@ namespace Pixelive
             };
             var srcPixels = new Color32[srcW * srcH];
             for (int i = 0; i < loaded.Count; i++)
-                Blit(srcPixels, srcW, srcH, loaded[i].tex, loaded[i].part.X - minX, loaded[i].part.Y - minY);
+                foreach (var row in Blit(srcPixels, srcW, srcH, loaded[i].tex, loaded[i].part.X - minX, loaded[i].part.Y - minY)) { }
             srcCanvas.SetPixels32(srcPixels);
             srcCanvas.Apply(false, false);
 
@@ -478,7 +542,7 @@ namespace Pixelive
             return dst;
         }
 
-        private static void Blit(
+        private static IEnumerable<int> Blit(
             Color32[] dest,
             int destW,
             int destH,
@@ -487,11 +551,12 @@ namespace Pixelive
             int dstYDown,
             Texture2D hatMask = null,
             int maskOffsetX = 0,
-            int maskOffsetY = 0)
+            int maskOffsetY = 0,
+            bool requireReadable = false)
         {
             Color32[] srcPixels;
             try { srcPixels = src.GetPixels32(); }
-            catch (UnityException) { return; }
+            catch (UnityException) when (!requireReadable) { yield break; }
             Color32[] maskPixels = null;
             int maskW = 0;
             int maskH = 0;
@@ -512,6 +577,7 @@ namespace Pixelive
             int srcH = src.height;
             for (int y = 0; y < srcH; y++)
             {
+                if (y % 32 == 0) yield return 0;
                 int protoY = dstYDown + y;
                 int unityY = destH - 1 - protoY;
                 if (unityY < 0 || unityY >= destH) continue;

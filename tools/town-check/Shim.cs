@@ -14,6 +14,17 @@ namespace Pixelive
 }
 namespace UnityEngine
 {
+    public class MonoBehaviour : Object { public bool enabled=true; }
+    public class GameObject : Object { public T AddComponent<T>() where T : new() => new T(); }
+    public class SpriteRenderer : Object
+    {
+        public Sprite sprite;
+        public Color color;
+        public Transform transform=new Transform();
+    }
+    public class Transform { public Vector3 localPosition; }
+    public struct Color { public static Color white => default; }
+    public static class Time { public static float deltaTime => 0.05f; }
     public class Object
     {
         public static void Destroy(Object obj) => DestroyImmediate(obj);
@@ -24,7 +35,7 @@ namespace UnityEngine
         }
     }
     public static class Application { public const bool isEditor=true; public static bool isPlaying => false; }
-    public static class Debug { public static void Log(string text) => Console.WriteLine(text); }
+    public static class Debug { public static void LogWarning(string text) => Console.WriteLine(text); public static void Log(string text) => Console.WriteLine(text); }
     public static class Random { public static int Range(int a,int b) => throw new NotSupportedException(); }
     public class UnityException : Exception {}
     public enum FilterMode { Point }
@@ -37,10 +48,13 @@ namespace UnityEngine
         public float sqrMagnitude => x*x+y*y;
         public Vector2 normalized => this * (1/MathF.Sqrt(sqrMagnitude));
         public static Vector2 operator *(Vector2 p,float f) => new(p.x*f,p.y*f);
+        public static Vector2 operator -(Vector2 p,Vector2 q) => new(p.x-q.x,p.y-q.y);
         public static Vector2 operator -(Vector2 p) => new(-p.x,-p.y);
     }
     public record struct Vector3(float x,float y,float z)
     {
+        public static Vector3 up => new(0,1,0);
+        public static Vector3 operator *(Vector3 v,float f) => new(v.x*f,v.y*f,v.z*f);
         public float magnitude => MathF.Sqrt(x*x+y*y+z*z);
     }
     public record struct Rect(float x,float y,float w,float h);
@@ -51,6 +65,7 @@ namespace UnityEngine
         public static float Clamp01(float x) => Math.Clamp(x,0,1);
         public static float Abs(float x) => MathF.Abs(x);
         public static int RoundToInt(float x) => (int)MathF.Round(x);
+        public static int FloorToInt(float x) => (int)MathF.Floor(x);
         public static int CeilToInt(float x) => (int)MathF.Ceiling(x);
     }
     public class Texture2D : Object

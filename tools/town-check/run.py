@@ -14,12 +14,15 @@ with TemporaryDirectory() as tmp:
         '<OutputType>Exe</OutputType><TargetFramework>net11.0</TargetFramework>'
         '</PropertyGroup></Project>')
     shutil.copy(here/'Shim.cs', root)
-    for name in ['TailorComposer', 'TailorHatHair', 'TailorHatMasks', 'TailorLayers', 'TownStride', 'Editor/PixeliveTownWalkCheck']:
+    for name in ['TailorComposer', 'TailorHatHair', 'TailorHatMasks', 'TailorLayers', 'TownStride', 'TownActor', 'Editor/PixeliveTownWalkCheck']:
         shutil.copy(src/((name if '/' in name else 'Pixelive'+name)+'.cs'), root)
     for name, end in [('Appearance','public static class PixeliveTailorSave'),
-                      ('RoleVisual','public sealed class PixeliveRoleVisualDescriptor')]:
+                      ('RoleVisual','public interface IPixeliveRoleVisualProvider')]:
         code = (src/('Pixelive'+name+'.cs')).read_text(encoding='utf-8-sig')
-        (root/(name+'.cs')).write_text(code[:code.index(end)]+'}', encoding='utf-8')
+        part = code[:code.index(end)]
+        if name == 'RoleVisual':
+            part += code[code.index('public sealed class PixeliveSpriteAnimator'):code.rindex('}')]
+        (root/(name+'.cs')).write_text(part+'}', encoding='utf-8')
     plaza = (src/'PixelivePlazaConfig.cs').read_text(encoding='utf-8-sig')
     fields = [line for line in plaza.splitlines() if 'public Vector2 Projection' in line]
     methods = plaza[plaza.index('public Vector3 Project(float'):plaza.index('public PixeliveLandmarkConfig FindLandmark')]
