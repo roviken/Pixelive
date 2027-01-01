@@ -1,0 +1,31 @@
+﻿Partial C# compilation against Unity 6000.7.1f1 references (project untouched)
+PixeliveAppearance.cs
+PixeliveArtCatalog.cs
+PixeliveBattleProtocol.cs
+PixelivePlazaConfig.cs
+PixeliveProtocol.cs
+PixeliveRoleVisual.cs
+PixeliveTailorComposer.cs
+PixeliveTailorHatHair.cs
+PixeliveTailorHatMasks.cs
+PixeliveTailorLayers.cs
+PixeliveTownStride.cs
+Microsoft(R) Visual C# 编译器 版本 5.12.0-1.26569.104 (d203efbcc95e6e682202de9bfe890a1bfd20a3f9)
+版权所有(C) Microsoft Corporation。保留所有权利。
+
+exit=0
+Offline .NET 11 CPU shim with source PNGs. No Unity player.
+direction -1,-1 travel=0.070711 phases=15 reversal/stop OK
+direction -1,0 travel=0.111803 phases=15 reversal/stop OK
+direction -1,1 travel=0.141421 phases=15 reversal/stop OK
+direction 0,-1 travel=0.111803 phases=15 reversal/stop OK
+direction 0,1 travel=0.111803 phases=15 reversal/stop OK
+direction 1,-1 travel=0.141421 phases=15 reversal/stop OK
+direction 1,0 travel=0.111803 phases=15 reversal/stop OK
+direction 1,1 travel=0.070711 phases=15 reversal/stop OK
+First town bake ms=110.729
+1000 hits ms=1.504
+Four crossing poses passed
+New outfit ms median=54.332 p95=88.973 max=104.036
+48 dressed views / 240 frames passed, bakes=49 idle=16
+exit=0
