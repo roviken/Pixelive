@@ -1,7 +1,8 @@
 """Offline 60 Hz measurement of self Town8 travel.
 
 Not a Unity, Windows, or WebGL measurement. Frame dt is 1/60 s.
-Interval cap 0.25 s and the sub-1 ms fallback to 50 ms are measured, not changed.
+Self presentation no longer plays a snapshot over the arrival interval.
+The old 0.25 s cap and the sub-1 ms fallback stay in the remote snapshot path.
 
   python tools/p0-replay/step1_60hz.py
 """
@@ -123,7 +124,7 @@ def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     lines = [
         "60 Hz offline replay; not Windows, WebGL, or Unity",
-        "interval cap and sub-1 ms fallback were measured and not changed",
+        "self playback speed is the walk speed, not the arrival interval",
     ]
     for interval in (33, 50, 67):
         rows, cum_l, cum_p, stalls, catchups = run_interval(interval)
@@ -150,6 +151,7 @@ def main() -> int:
     lines.append(
         f"long_gap_300ms: interval_s={interval:.3f} remaining_s={remaining:.3f} present={present}"
     )
+    lines.append("long gap no longer sets self playback speed from the arrival interval")
     before, after_snap, after_tick, span, tick_step = teleport()
     snapped = dist(after_snap, project(4.0, 0.0)) <= 0.0005
     lines.append(
@@ -160,8 +162,7 @@ def main() -> int:
     summary.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("\n".join(lines))
     print(f"summary={summary}")
-    long_ok = abs(interval - 0.25) <= 1e-6
-    return 0 if snapped and long_ok else 1
+    return 0 if snapped else 1
 
 
 if __name__ == "__main__":

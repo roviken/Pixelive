@@ -1543,7 +1543,7 @@ public sealed class PixeliveWorld : MonoBehaviour
         }
 
         var pose = new PixeliveTownActor(townQueue, new Vector2(player.x, player.y), body, animator, marker);
-        return new ActorView
+        var view = new ActorView
         {
             Id = player.id,
             DisplayName = player.name,
@@ -1559,6 +1559,8 @@ public sealed class PixeliveWorld : MonoBehaviour
             Atlas = atlasLibrary == null ? null : new PixeliveAtlasActor(atlasLibrary, pose, body),
             Appearance = player.appearance,
         };
+        if (isSelf) view.Atlas?.EnableSelfPrediction();
+        return view;
     }
 
     private void TickTownPresentation(float elapsed)
@@ -1594,6 +1596,15 @@ public sealed class PixeliveWorld : MonoBehaviour
         }
 
         if (room == null || stateMachine.State != PixeliveAppState.InTown) return;
+
+        // Predict self presentation from the held key before this frame's travel tick.
+        // Snapshot handling still writes the authoritative logical position on arrival.
+        if (room != null && actors.TryGetValue(room.SessionId, out var predictSelf) && predictSelf.Atlas != null)
+        {
+            bool inputBlocked = ui != null && (ui.IsTextInputFocused || ui.IsModalVisible || !Application.isFocused);
+            Vector2Int held = inputBlocked || controller == null ? Vector2Int.zero : controller.Read();
+            predictSelf.Atlas.SetSelfDrive(new Vector2(held.x, held.y), held != Vector2Int.zero);
+        }
 
         TickTownPresentation(Time.unscaledDeltaTime);
 

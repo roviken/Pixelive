@@ -1,0 +1,365 @@
+V3 E1 离线对照（改客户端之前）
+
+这份文件是离线复算和回放，不是新的 Windows、WebGL 或 Unity 实测。
+工作副本 HEAD 为 2099ccec743f52f0de7a0aee71f650d9008b9507，父提交为 79db0543b26f6273888fcac0513d8e4c84e84828。
+F:/PixeliveJitter-8e95025 下的 CSV 和 eval JSON 只读，没有改动。
+
+一、CSV 实际列名
+
+四份 CSV 列名相同，共 49 列：
+tag, variantId, caseId, mode, dir, actorKind, isSelf, frameIndex, tMs, dtMs, unscaledDtMs, snapSeq, snapDeltaCount, snapIntervalMs, snapLdx, snapLdy, targetX, targetY, rem, pendX, pendY, bodyX, bodyY, bodyDx, bodyDy, camSmoothX, camSmoothY, camX, camY, camDx, camDy, screenX, screenY, screenDx, screenDy, row, col, inputDownAtMs, firstMoveAtMs, inputLatencyMs, markerScreenX, markerScreenY, nameplateLabelCenterX, nameplateLabelCenterY, nameplateOffsetPx, nameplateDyPx, nameplateProjDriftPx, collided, obstacleId
+
+没有绝对权威坐标列。权威位移在 snapLdx、snapLdy。到达用 snapDeltaCount>0 标记，到达间隔用同一行的 snapIntervalMs。snapIntervalMs 与相邻到达帧的 tMs 差最大 0.010 ms。
+回放把首帧 targetX/targetY 反投影成起点，再把每次到达的 snapLdx/snapLdy 加到逻辑坐标上。路程是这次到达的投影位移，不是到达间隔乘固定速度。
+79db054 在上一段位移未播完时会把新位移排队，所以 targetX/targetY 可能晚一帧才跳到新权威点。E0 的 target 与累计位移误差不超过 0.0001。E1 同帧 target 会落后，但到达行上的 snapLdx/snapLdy 仍是该次权威位移。位移可以对上，因此继续回放，没有停在缺列。
+
+二、实机数字，按 CSV 用现有验收算法复算，并与 eval JSON 一致
+
+裁掉头 10 帧、尾 2 帧。stalls 为身体主轴位移小于 0.01 像素。jumps 为大于中位数 1.35 倍。scr_rev 为相邻屏幕位移乘积小于 -0.05。
+
+E0 8e95025 1280x720 open_W_3s：stalls 9，jumps 13，scr_rev 41，身体中位 1.894 px，最大 3.866 px。速度相对中位数：p10 0.932，p90 1.338，最大 2.041。分档：小于 0.75 倍 9，0.75 到 1.35 倍 159，大于 1.35 倍 13。
+E1 79db054 1280x720 open_W_3s：stalls 0，jumps 26，scr_rev 33，身体中位 1.886 px，最大 2.901 px。速度相对中位数：p10 0.982，p90 1.484，最大 1.538。分档：小于 0.75 倍 0，0.75 到 1.35 倍 155，大于 1.35 倍 26，其中大于 1.5 倍 8。
+E0 1920x1080 open_W_3s：stalls 13，jumps 13，scr_rev 38，身体中位 2.893 px，最大 6.605 px。速度相对中位数：p10 0.889，p90 1.323，最大 2.283。
+E1 1920x1080 open_W_3s：stalls 1，jumps 12，scr_rev 52，身体中位 2.842 px，最大 5.248 px。速度相对中位数：p10 0.950，p90 1.311，最大 1.847。分档：小于 0.75 倍 1，0.75 到 1.35 倍 168，大于 1.35 倍 12。
+
+口头说的 jumps 从 13 增到 26，对应的是 720p open_W_3s 从 E0 到 E1，CSV 复算成立。
+口头说的 scr_rev 从 38 增到 52，对应的是 1080p open_W_3s 从 E0 到 E1，CSV 复算成立。
+E1 的 720p W 屏幕反向是 33，比 E0 的 41 少。1080p W 的 jumps 是从 13 降到 12，不是从 13 增到 26。
+
+按键：探针记的是按键后身体第一次移动，不是逻辑坐标第一次变化。
+E1 720p 全部 44 次按键 P95 为 83.63 ms，最大 86.11 ms。open_W_3s 单次为 62.79 ms。
+E1 1080p 全部 44 次按键 P95 为 83.59 ms，最大 83.97 ms。open_W_3s 单次为 79.37 ms。
+input_latency_W_20 的 P95：720p 83.38 ms，1080p 83.46 ms。口头的 83.4 到 83.6 ms 接近这批 20 次按键的 P95，不是 open_W_3s 的单次延迟。这些都是 79db054 已有实测，本任务没有重测。
+
+名牌：E0 和 E1 的 open_W_3s 都是常数偏置。720p 标签中心在标记右侧 1.17 px，1080p 在右侧 2.25 px。nameplateProjDriftPx 全程为 0。验收门限仍是不超过 2.0 px，2.25 只是实测。
+
+三、到达间隔和权威位移
+
+E1 720p open_W_3s 有 63 次到达。间隔最小 32.66 ms，中位 50.03 ms，最大 67.00 ms。
+权威位移折成步行时间后，最小 40.45 ms，中位 46.92 ms，最大 63.53 ms。它不是固定的 50 ms 位移。位移与 0.004 乘到达间隔之比，最小 0.742，中位 0.937，最大 1.457。
+早到（间隔小于 45 ms）13 次，位移中位 46.39 ms 步行。中段 36 次，位移中位 46.85 ms。晚到（间隔大于 55 ms）14 次，位移中位 61.84 ms。晚到的位移本身更大，间隔和位移的相关系数为 0.753。
+
+E1 1080p open_W_3s 也是 63 次到达。间隔 34.20 / 50.02 / 79.37 ms。第一次到达的 79.37 ms 是按键后首包，客户端仍按 50 ms 播这一段，CSV 的 rem 在该帧为 0.0333，符合 50 ms 减去一帧。位移折合步行 38.01 / 46.95 / 65.48 ms。早到只有 2 次，晚到 3 次，所以 1080p 这条 W 的早晚到样本很少。间隔和位移相关系数只有 0.197。
+
+四、离线模型
+
+模型按 CSV 的逐帧 unscaledDtMs 推进。到达帧使用该行 snapLdx/snapLdy。第一次到达按客户端规则播 50 ms。其后使用该行 snapIntervalMs，上限 250 ms，小于 1 ms 仍按 50 ms。
+包落在表现 Tick 之前还是之后，CSV 没有单独的列。回放在两种顺序里选身体位置更接近该帧记录的一种。相机按现有规则：指数跟随，再按 128 PPU 取整。
+79db054 与 2099cce 在这些 E1 步行上结果相同。E1 的单次逻辑位移大约 0.13 到 0.19，低于重锚阈值 0.004*max(间隔,50)+0.72，重锚次数为 0。
+
+E1 720p，79db054 与 2099cce：stalls 0，jumps 26，scr_rev 28，中位 1.885 px，最大 2.929 px。身体最大误差 0.00418。jumps 26 被复现。scr_rev 实机 33，离线 28，没有完全复现。若相机模型改吃 CSV 里的实机身体位置，scr_rev 回到 33。反向次数对身体相位敏感。
+E1 1080p，79db054 与 2099cce：stalls 0，jumps 9，scr_rev 41，中位 2.848 px，最大 5.012 px。身体最大误差 0.00553。实机 stalls 1、jumps 12、scr_rev 52 都没有被自由回放完全复现。实机第 28 帧身体位移为 0，离线模型还剩 0.0007 世界单位。若相机模型改吃实机身体，scr_rev 为 52。1080p 的 52 次反向在实机 CSV 里全部伴随相机步进，相机步长是 1/128 的整数倍。
+
+E0 720p 用固定 50 ms 规则回放 E0 CSV：stalls 9，jumps 13，scr_rev 41，与实机一致。
+E0 1080p：stalls 13，jumps 13，scr_rev 37，实机 scr_rev 为 38。
+
+五、720p W 的 jumps 从 13 到 26
+
+E0 每段权威位移固定播 50 ms。早到时上一段还没播完，新快照会改写当前段，身体会向前补到上一权威点，所以有 stalls，也有超过中位数 1.35 倍的帧。E0 720p W 最大步长 3.866 px，最大速度比 2.041。
+79db054 把未播完的位移留着，新位移排队，并按到达间隔播放该次权威位移。stalls 从 9 降到 0。早到间隔大约 33 ms，而该次位移中位仍有约 46 ms 步行，这一段播得更快。速度上沿从 E0 的 p90 1.338 升到 E1 的 1.484，大于 1.35 倍的帧从 13 增到 26。最大步长反而从 3.866 px 降到 2.901 px。jumps 增加来自速度分布变宽，不是单帧传送。
+离线 79db054 和 2099cce 都得到 jumps 26、stalls 0，与 720p 实机一致。
+
+六、1080p W 的 scr_rev 从 38 到 52
+
+实机 CSV 复算确认 38 到 52。屏幕反向都发生在相机步进的帧上。相机平滑后按 1/128 世界单位取整；1080p 下这一格是 1 像素。身体每帧大约 2.8 px，相机一次走 2 px 或 3 px 时，屏幕位移会改号。
+E0 1080p 有 13 次 stall，身体速度更不均匀，实机 scr_rev 为 38。E1 1080p stall 降到 1，身体更连续，相机取整造成的反向升到 52。
+离线自由回放得到 scr_rev 41，没有得到 52。用实机身体驱动同一套相机规则时得到 52。因此反向机制可以对上相机取整，但 38 到 52 这一档计数没有被当前离线身体模型完整复现。
+
+七、早到变快、晚到变慢
+
+待核对的说法是：79db054 按本地到达间隔播放固定约 50 ms 位移，早到约 1.5 倍，晚到约 0.75 倍。
+CSV 否定“固定约 50 ms 位移”。E1 720p W 位移中位是 46.92 ms 步行，范围 40.45 到 63.53 ms。晚到位移中位 61.84 ms，不是 50 ms。
+按该次自己的位移除以到达间隔：早到 46.39/33.30 约 1.39 倍，晚到 61.84/66.70 约 0.93 倍。0.75 只在拿 50 ms 去除以约 67 ms 晚到间隔时出现，CSV 里的晚到位移并不是 50 ms。
+实机身体速度仍显示早到更快、晚到更慢。E1 720p W 从本次到达到下次到达的身体速度：早到 0.1476 px/ms，中段 0.1134，晚到 0.1095。早到约为中段的 1.30 倍，晚到约为中段的 0.97 倍。间隔与这段速度的相关系数为 -0.776。
+离线 79db054 模型里，把播放速度和“该次位移用 50 ms 播完”相比，早到中位 1.315，中段 0.999，晚到 0.749。晚到的 0.749 同样是相对 50 ms 参照，不是相对该次真实位移。
+E0 的相关系数符号相反。E0 720p W 间隔与身体速度相关系数为 +0.481，因为固定 50 ms 播放时，晚到往往带着更大位移，50 ms 内走得更多。
+结论：早到变快、晚到变慢，在 E1 实机 CSV 和离线模型里都出现。固定 50 ms 位移、早到 1.5 倍、晚到 0.75 倍，这一条没有被 CSV 证实。
+
+八、名牌 2.25 像素
+
+源码里，自己的名牌锚在身体位置加 NameHeight，布局把标签水平居中到锚点。SelfMarker 的 sprite pivot 是 (0.5, 0)，Town8 角色把标记放在头顶高度，水平局部坐标为 0。探针用 Label.worldBound 中心对 SelfMarker 的屏幕点。CSV 里标记屏幕 X 与身体屏幕 X 相同，投影漂移为 0。
+1080p 的 2.25 px 和 720p 的 1.17 px 在 E0 已经存在，不是 79db054 或 2099cce 的间隔播放引入的。两者之比不是分辨率比 1.5，也不是面板缩放后的同一面板像素。open_D 在相机取整时偏置仍接近这个常数；关掉相机取整后偏置会逐帧变化。
+源码能说明标签和标记本应水平对齐，也能排除投影漂移。现有 CSV 没有标签宽度，也没有启动客户端去量 worldBound。2.25 px 的具体来源不能从源码和已有 CSV 单独确认。本步不改名牌，不改 2.0 px 门限。
+
+九、对照阶段仍在的风险
+
+本地队列积压没有上限。
+远端缓冲突发时丢旧样本。
+换装时图集未就绪会跳到当前逻辑点。
+停止和反向要等未完成位移播完。
+超过 0.25 秒的间隔仍被截断。
+小于 1 毫秒仍按 50 毫秒播放。
+3 秒 60 赫兹应按约 180 个渲染帧计。33、50、67 毫秒只是到包间隔，不是渲染帧步长。
+
+十、对照写清之后才改客户端
+
+下面的数值附录是改客户端之前的复算。修改后的速度分布在第十一节。
+
+附录：复算与回放原始输出
+
+V3 E1 offline replay comparison
+This file is an offline model. It is not a Windows, WebGL, or Unity measurement.
+HEAD expected 2099ccec743f52f0de7a0aee71f650d9008b9507 parent 79db0543b26f6273888fcac0513d8e4c84e84828
+
+E1-720 columns (49): tag, variantId, caseId, mode, dir, actorKind, isSelf, frameIndex, tMs, dtMs, unscaledDtMs, snapSeq, snapDeltaCount, snapIntervalMs, snapLdx, snapLdy, targetX, targetY, rem, pendX, pendY, bodyX, bodyY, bodyDx, bodyDy, camSmoothX, camSmoothY, camX, camY, camDx, camDy, screenX, screenY, screenDx, screenDy, row, col, inputDownAtMs, firstMoveAtMs, inputLatencyMs, markerScreenX, markerScreenY, nameplateLabelCenterX, nameplateLabelCenterY, nameplateOffsetPx, nameplateDyPx, nameplateProjDriftPx, collided, obstacleId
+E1-1080 columns (49): tag, variantId, caseId, mode, dir, actorKind, isSelf, frameIndex, tMs, dtMs, unscaledDtMs, snapSeq, snapDeltaCount, snapIntervalMs, snapLdx, snapLdy, targetX, targetY, rem, pendX, pendY, bodyX, bodyY, bodyDx, bodyDy, camSmoothX, camSmoothY, camX, camY, camDx, camDy, screenX, screenY, screenDx, screenDy, row, col, inputDownAtMs, firstMoveAtMs, inputLatencyMs, markerScreenX, markerScreenY, nameplateLabelCenterX, nameplateLabelCenterY, nameplateOffsetPx, nameplateDyPx, nameplateProjDriftPx, collided, obstacleId
+E0-720 columns (49): tag, variantId, caseId, mode, dir, actorKind, isSelf, frameIndex, tMs, dtMs, unscaledDtMs, snapSeq, snapDeltaCount, snapIntervalMs, snapLdx, snapLdy, targetX, targetY, rem, pendX, pendY, bodyX, bodyY, bodyDx, bodyDy, camSmoothX, camSmoothY, camX, camY, camDx, camDy, screenX, screenY, screenDx, screenDy, row, col, inputDownAtMs, firstMoveAtMs, inputLatencyMs, markerScreenX, markerScreenY, nameplateLabelCenterX, nameplateLabelCenterY, nameplateOffsetPx, nameplateDyPx, nameplateProjDriftPx, collided, obstacleId
+E0-1080 columns (49): tag, variantId, caseId, mode, dir, actorKind, isSelf, frameIndex, tMs, dtMs, unscaledDtMs, snapSeq, snapDeltaCount, snapIntervalMs, snapLdx, snapLdy, targetX, targetY, rem, pendX, pendY, bodyX, bodyY, bodyDx, bodyDy, camSmoothX, camSmoothY, camX, camY, camDx, camDy, screenX, screenY, screenDx, screenDy, row, col, inputDownAtMs, firstMoveAtMs, inputLatencyMs, markerScreenX, markerScreenY, nameplateLabelCenterX, nameplateLabelCenterY, nameplateOffsetPx, nameplateDyPx, nameplateProjDriftPx, collided, obstacleId
+
+Authoritative columns used: snapDeltaCount, snapIntervalMs, snapLdx, snapLdy, tMs, unscaledDtMs, dtMs.
+Absolute authoritative x/y are absent. Displacement is present and is applied as snapLdx/snapLdy.
+Logical start is the inverse projection of the first targetX/targetY. Each arrival adds that row's snapLdx/snapLdy.
+Arrival interval is the CSV snapIntervalMs of that same row. Travel is the projected snap delta, not interval*speed.
+
+== Device recompute from CSV, checked against eval JSON ==
+-- E1-720 --
+open_W_3s: recomputed stalls=0 jumps=26 scr_rev=33 p50=1.886 max=2.901 clean=181 eval_match=True lblDx=1.17 input_p95=62.79
+  speed_vs_median p10=0.9819004524886876 p90=1.4841628959276016 max=1.5384615384615385 bins={'stall_<0.01px': 0, 'lt_0.75x': 0, '0.75_to_1.35x': 155, 'gt_1.35x': 26, 'gt_1.5x': 8}
+open_D_3s: recomputed stalls=0 jumps=26 scr_rev=46 p50=3.763 max=6.118 clean=180 eval_match=True lblDx=1.17 input_p95=83.24
+  speed_vs_median p10=0.9795918367346939 p90=1.478458049886621 max=1.6258503401360542 bins={'stall_<0.01px': 0, 'lt_0.75x': 0, '0.75_to_1.35x': 154, 'gt_1.35x': 26, 'gt_1.5x': 10}
+open_D_3s_nosnap: recomputed stalls=1 jumps=4 scr_rev=24 p50=3.789 max=5.734 clean=180 eval_match=True lblDx=1.5 input_p95=83.31
+  speed_vs_median p10=0.9729729729729729 p90=1.3085585585585584 max=1.5135135135135132 bins={'stall_<0.01px': 1, 'lt_0.75x': 1, '0.75_to_1.35x': 175, 'gt_1.35x': 4, 'gt_1.5x': 2}
+open_D_3s_fixed: recomputed stalls=0 jumps=25 scr_rev=0 p50=3.772 max=5.743 clean=181 eval_match=True lblDx=727.5 input_p95=47.71
+  speed_vs_median p10=0.9479638009049772 p90=1.4819004524886876 max=1.5226244343891402 bins={'stall_<0.01px': 0, 'lt_0.75x': 0, '0.75_to_1.35x': 156, 'gt_1.35x': 25, 'gt_1.5x': 8}
+input_latency_D_20: n=20 p50=66.7 p95=83.63 max=84.44 values=[84.44, 49.39, 83.63, 49.91, 83.3, 49.61, 83.27, 49.98, 83.35, 50.09, 66.5, 66.77, 66.61, 66.43, 66.63, 66.74, 66.7, 66.52, 66.78, 66.86]
+input_latency_W_20: n=20 p50=66.72 p95=83.38 max=86.11 values=[66.66, 66.4, 67.38, 66.76, 70.72, 50.19, 83.22, 66.77, 66.64, 68.48, 66.7, 49.77, 83.38, 66.63, 66.72, 49.87, 82.82, 50.14, 86.11, 49.88]
+all_cases_input n=44 p95=83.63 max=86.11
+  open_W_3s=62.79; open_D_3s=83.24; open_D_3s_nosnap=83.31; open_D_3s_fixed=47.71; input_latency_D_20=84.44; input_latency_D_20=49.39; input_latency_D_20=83.63; input_latency_D_20=49.91; input_latency_D_20=83.30; input_latency_D_20=49.61; input_latency_D_20=83.27; input_latency_D_20=49.98; input_latency_D_20=83.35; input_latency_D_20=50.09; input_latency_D_20=66.50; input_latency_D_20=66.77; input_latency_D_20=66.61; input_latency_D_20=66.43; input_latency_D_20=66.63; input_latency_D_20=66.74; input_latency_D_20=66.70; input_latency_D_20=66.52; input_latency_D_20=66.78; input_latency_D_20=66.86; input_latency_W_20=66.66; input_latency_W_20=66.40; input_latency_W_20=67.38; input_latency_W_20=66.76; input_latency_W_20=70.72; input_latency_W_20=50.19; input_latency_W_20=83.22; input_latency_W_20=66.77; input_latency_W_20=66.64; input_latency_W_20=68.48; input_latency_W_20=66.70; input_latency_W_20=49.77; input_latency_W_20=83.38; input_latency_W_20=66.63; input_latency_W_20=66.72; input_latency_W_20=49.87; input_latency_W_20=82.82; input_latency_W_20=50.14; input_latency_W_20=86.11; input_latency_W_20=49.88
+-- E1-1080 --
+open_W_3s: recomputed stalls=1 jumps=12 scr_rev=52 p50=2.842 max=5.248 clean=181 eval_match=True lblDx=2.25 input_p95=79.37
+  speed_vs_median p10=0.9504504504504504 p90=1.3108108108108107 max=1.8468468468468469 bins={'stall_<0.01px': 1, 'lt_0.75x': 1, '0.75_to_1.35x': 168, 'gt_1.35x': 12, 'gt_1.5x': 1}
+open_D_3s: recomputed stalls=0 jumps=22 scr_rev=43 p50=5.67 max=8.602 clean=180 eval_match=True lblDx=2.25 input_p95=83.59
+  speed_vs_median p10=0.9683972911963883 p90=1.4627539503386005 max=1.5169300225733633 bins={'stall_<0.01px': 0, 'lt_0.75x': 0, '0.75_to_1.35x': 158, 'gt_1.35x': 22, 'gt_1.5x': 4}
+open_D_3s_nosnap: recomputed stalls=1 jumps=26 scr_rev=25 p50=5.67 max=8.858 clean=180 eval_match=True lblDx=2.75 input_p95=49.99
+  speed_vs_median p10=0.9774266365688488 p90=1.4717832957110608 max=1.562076749435666 bins={'stall_<0.01px': 1, 'lt_0.75x': 1, '0.75_to_1.35x': 153, 'gt_1.35x': 26, 'gt_1.5x': 4}
+open_D_3s_fixed: recomputed stalls=1 jumps=2 scr_rev=0 p50=5.683 max=8.576 clean=180 eval_match=True lblDx=1079.75 input_p95=83.46
+  speed_vs_median p10=0.9684684684684683 p90=1.3085585585585584 max=1.5090090090090091 bins={'stall_<0.01px': 1, 'lt_0.75x': 1, '0.75_to_1.35x': 177, 'gt_1.35x': 2, 'gt_1.5x': 2}
+input_latency_D_20: n=20 p50=67.2 p95=83.62 max=83.97 values=[65.37, 67.29, 49.94, 82.83, 67.2, 66.66, 67.47, 48.41, 83.62, 67.25, 51.51, 75.73, 49.94, 67.69, 66.74, 75.09, 49.99, 83.97, 49.77, 66.66]
+input_latency_W_20: n=20 p50=66.77 p95=83.46 max=83.58 values=[49.96, 83.29, 66.83, 66.64, 50.67, 83.15, 49.91, 83.25, 66.48, 66.77, 66.29, 48.17, 82.73, 48.97, 83.58, 50.07, 83.34, 50.02, 83.46, 66.84]
+all_cases_input n=44 p95=83.59 max=83.97
+  open_W_3s=79.37; open_D_3s=83.59; open_D_3s_nosnap=49.99; open_D_3s_fixed=83.46; input_latency_D_20=65.37; input_latency_D_20=67.29; input_latency_D_20=49.94; input_latency_D_20=82.83; input_latency_D_20=67.20; input_latency_D_20=66.66; input_latency_D_20=67.47; input_latency_D_20=48.41; input_latency_D_20=83.62; input_latency_D_20=67.25; input_latency_D_20=51.51; input_latency_D_20=75.73; input_latency_D_20=49.94; input_latency_D_20=67.69; input_latency_D_20=66.74; input_latency_D_20=75.09; input_latency_D_20=49.99; input_latency_D_20=83.97; input_latency_D_20=49.77; input_latency_D_20=66.66; input_latency_W_20=49.96; input_latency_W_20=83.29; input_latency_W_20=66.83; input_latency_W_20=66.64; input_latency_W_20=50.67; input_latency_W_20=83.15; input_latency_W_20=49.91; input_latency_W_20=83.25; input_latency_W_20=66.48; input_latency_W_20=66.77; input_latency_W_20=66.29; input_latency_W_20=48.17; input_latency_W_20=82.73; input_latency_W_20=48.97; input_latency_W_20=83.58; input_latency_W_20=50.07; input_latency_W_20=83.34; input_latency_W_20=50.02; input_latency_W_20=83.46; input_latency_W_20=66.84
+-- E0-720 --
+open_W_3s: recomputed stalls=9 jumps=13 scr_rev=41 p50=1.894 max=3.866 clean=181 eval_match=True lblDx=1.17 input_p95=24.13
+  speed_vs_median p10=0.9324324324324323 p90=1.3378378378378377 max=2.0405405405405403 bins={'stall_<0.01px': 9, 'lt_0.75x': 9, '0.75_to_1.35x': 159, 'gt_1.35x': 13, 'gt_1.5x': 10}
+open_D_3s: recomputed stalls=13 jumps=16 scr_rev=50 p50=3.806 max=7.893 clean=180 eval_match=True lblDx=1.17 input_p95=83.28
+  speed_vs_median p10=0.914798206278027 p90=1.3385650224215246 max=2.0739910313901344 bins={'stall_<0.01px': 13, 'lt_0.75x': 14, '0.75_to_1.35x': 150, 'gt_1.35x': 16, 'gt_1.5x': 12}
+open_D_3s_nosnap: recomputed stalls=6 jumps=12 scr_rev=25 p50=3.78 max=8.781 clean=180 eval_match=True lblDx=1.5 input_p95=50.32
+  speed_vs_median p10=0.9706546275395034 p90=1.327313769751693 max=2.3227990970654626 bins={'stall_<0.01px': 6, 'lt_0.75x': 8, '0.75_to_1.35x': 160, 'gt_1.35x': 12, 'gt_1.5x': 8}
+open_D_3s_fixed: recomputed stalls=9 jumps=15 scr_rev=0 p50=3.789 max=8.909 clean=179 eval_match=True lblDx=724.83 input_p95=83.3
+  speed_vs_median p10=0.867117117117117 p90=1.3355855855855854 max=2.351351351351351 bins={'stall_<0.01px': 9, 'lt_0.75x': 11, '0.75_to_1.35x': 153, 'gt_1.35x': 15, 'gt_1.5x': 12}
+input_latency_D_20: n=20 p50=66.74 p95=83.97 max=100.33 values=[83.26, 49.68, 100.33, 67.0, 47.26, 82.94, 66.74, 49.4, 83.97, 50.04, 66.63, 67.25, 66.97, 65.85, 66.46, 82.53, 48.73, 66.71, 67.04, 65.05]
+input_latency_W_20: n=20 p50=66.65 p95=84.09 max=84.31 values=[66.37, 66.91, 66.35, 67.21, 50.32, 84.31, 49.91, 83.33, 49.07, 82.63, 49.19, 83.84, 49.72, 82.33, 50.27, 84.09, 66.62, 66.65, 49.13, 83.66]
+all_cases_input n=44 p95=84.09 max=100.33
+  open_W_3s=24.13; open_D_3s=83.28; open_D_3s_nosnap=50.32; open_D_3s_fixed=83.30; input_latency_D_20=83.26; input_latency_D_20=49.68; input_latency_D_20=100.33; input_latency_D_20=67.00; input_latency_D_20=47.26; input_latency_D_20=82.94; input_latency_D_20=66.74; input_latency_D_20=49.40; input_latency_D_20=83.97; input_latency_D_20=50.04; input_latency_D_20=66.63; input_latency_D_20=67.25; input_latency_D_20=66.97; input_latency_D_20=65.85; input_latency_D_20=66.46; input_latency_D_20=82.53; input_latency_D_20=48.73; input_latency_D_20=66.71; input_latency_D_20=67.04; input_latency_D_20=65.05; input_latency_W_20=66.37; input_latency_W_20=66.91; input_latency_W_20=66.35; input_latency_W_20=67.21; input_latency_W_20=50.32; input_latency_W_20=84.31; input_latency_W_20=49.91; input_latency_W_20=83.33; input_latency_W_20=49.07; input_latency_W_20=82.63; input_latency_W_20=49.19; input_latency_W_20=83.84; input_latency_W_20=49.72; input_latency_W_20=82.33; input_latency_W_20=50.27; input_latency_W_20=84.09; input_latency_W_20=66.62; input_latency_W_20=66.65; input_latency_W_20=49.13; input_latency_W_20=83.66
+-- E0-1080 --
+open_W_3s: recomputed stalls=13 jumps=13 scr_rev=38 p50=2.893 max=6.605 clean=180 eval_match=True lblDx=2.25 input_p95=47.0
+  speed_vs_median p10=0.8893805309734514 p90=1.3230088495575223 max=2.2831858407079646 bins={'stall_<0.01px': 13, 'lt_0.75x': 13, '0.75_to_1.35x': 154, 'gt_1.35x': 13, 'gt_1.5x': 13}
+open_D_3s: recomputed stalls=9 jumps=26 scr_rev=45 p50=5.67 max=13.645 clean=180 eval_match=True lblDx=2.26 input_p95=50.07
+  speed_vs_median p10=0.90744920993228 p90=1.3769751693002257 max=2.4063205417607225 bins={'stall_<0.01px': 9, 'lt_0.75x': 11, '0.75_to_1.35x': 143, 'gt_1.35x': 26, 'gt_1.5x': 9}
+open_D_3s_nosnap: recomputed stalls=10 jumps=11 scr_rev=46 p50=5.683 max=11.686 clean=180 eval_match=True lblDx=2.75 input_p95=67.26
+  speed_vs_median p10=0.8963963963963965 p90=1.3355855855855856 max=2.0563063063063063 bins={'stall_<0.01px': 10, 'lt_0.75x': 10, '0.75_to_1.35x': 159, 'gt_1.35x': 11, 'gt_1.5x': 11}
+open_D_3s_fixed: recomputed stalls=13 jumps=13 scr_rev=0 p50=5.683 max=13.197 clean=180 eval_match=True lblDx=1087.75 input_p95=83.55
+  speed_vs_median p10=0.9662162162162162 p90=1.3333333333333333 max=2.322072072072072 bins={'stall_<0.01px': 13, 'lt_0.75x': 13, '0.75_to_1.35x': 154, 'gt_1.35x': 13, 'gt_1.5x': 13}
+input_latency_D_20: n=20 p50=66.73 p95=83.41 max=84.33 values=[67.29, 83.08, 50.87, 84.33, 49.93, 66.74, 67.88, 66.43, 68.92, 67.08, 66.36, 66.31, 66.01, 66.63, 66.59, 50.09, 83.41, 66.75, 65.19, 66.73]
+input_latency_W_20: n=20 p50=66.8 p95=84.3 max=103.83 values=[66.5, 49.87, 83.43, 50.02, 83.21, 49.91, 83.13, 51.42, 83.45, 50.11, 83.27, 49.89, 103.83, 84.3, 66.66, 66.58, 66.8, 67.48, 83.48, 50.1]
+all_cases_input n=44 p95=84.3 max=103.83
+  open_W_3s=47.00; open_D_3s=50.07; open_D_3s_nosnap=67.26; open_D_3s_fixed=83.55; input_latency_D_20=67.29; input_latency_D_20=83.08; input_latency_D_20=50.87; input_latency_D_20=84.33; input_latency_D_20=49.93; input_latency_D_20=66.74; input_latency_D_20=67.88; input_latency_D_20=66.43; input_latency_D_20=68.92; input_latency_D_20=67.08; input_latency_D_20=66.36; input_latency_D_20=66.31; input_latency_D_20=66.01; input_latency_D_20=66.63; input_latency_D_20=66.59; input_latency_D_20=50.09; input_latency_D_20=83.41; input_latency_D_20=66.75; input_latency_D_20=65.19; input_latency_D_20=66.73; input_latency_W_20=66.50; input_latency_W_20=49.87; input_latency_W_20=83.43; input_latency_W_20=50.02; input_latency_W_20=83.21; input_latency_W_20=49.91; input_latency_W_20=83.13; input_latency_W_20=51.42; input_latency_W_20=83.45; input_latency_W_20=50.11; input_latency_W_20=83.27; input_latency_W_20=49.89; input_latency_W_20=103.83; input_latency_W_20=84.30; input_latency_W_20=66.66; input_latency_W_20=66.58; input_latency_W_20=66.80; input_latency_W_20=67.48; input_latency_W_20=83.48; input_latency_W_20=50.10
+
+== Arrival and displacement match ==
+-- E1-720 --
+open_W_3s
+  arrivals=63 multi_delta_frames=0 max_projected_target_error=0.077050 max_interval_vs_tMs_error_ms=0.010
+  interval_ms min/p50/max=32.66/50.03/67.00
+  authoritative_disp_as_ms_of_walk min/p50/max=40.45/46.92/63.53 mean_abs_disp_minus_50ms_walk=0.020387
+  disp/(0.004*arrival_interval) min/p50/max=0.742/0.937/1.457
+  early_<45ms n=13 p50_disp_ms=46.39 min=44.51 max=48.15
+  mid_45_55ms n=36 p50_disp_ms=46.85 min=40.45 max=54.48
+  late_>55ms n=14 p50_disp_ms=61.84 min=46.60 max=63.53
+  target lags the arrival: 79db054 queues a new segment while the previous travel is unfinished, so targetX/targetY can update on the next frame. snapLdx/snapLdy on the arrival row are still the authoritative displacement.
+open_D_3s
+  arrivals=63 multi_delta_frames=0 max_projected_target_error=0.145150 max_interval_vs_tMs_error_ms=0.010
+  interval_ms min/p50/max=29.64/50.06/83.24
+  authoritative_disp_as_ms_of_walk min/p50/max=44.39/47.13/62.65 mean_abs_disp_minus_50ms_walk=0.020183
+  disp/(0.004*arrival_interval) min/p50/max=0.741/0.938/1.575
+  early_<45ms n=14 p50_disp_ms=46.46 min=45.68 max=50.70
+  mid_45_55ms n=35 p50_disp_ms=46.74 min=44.39 max=51.30
+  late_>55ms n=14 p50_disp_ms=61.71 min=56.59 max=62.65
+  target lags the arrival: 79db054 queues a new segment while the previous travel is unfinished, so targetX/targetY can update on the next frame. snapLdx/snapLdy on the arrival row are still the authoritative displacement.
+-- E1-1080 --
+open_W_3s
+  arrivals=63 multi_delta_frames=0 max_projected_target_error=0.092500 max_interval_vs_tMs_error_ms=0.010
+  interval_ms min/p50/max=34.20/50.02/79.37
+  authoritative_disp_as_ms_of_walk min/p50/max=38.01/46.95/65.48 mean_abs_disp_minus_50ms_walk=0.023017
+  disp/(0.004*arrival_interval) min/p50/max=0.600/0.939/1.373
+  early_<45ms n=2 p50_disp_ms=42.96 min=42.96 max=46.95
+  mid_45_55ms n=58 p50_disp_ms=46.88 min=38.01 max=65.48
+  late_>55ms n=3 p50_disp_ms=62.93 min=47.66 max=63.25
+  target lags the arrival: 79db054 queues a new segment while the previous travel is unfinished, so targetX/targetY can update on the next frame. snapLdx/snapLdy on the arrival row are still the authoritative displacement.
+open_D_3s
+  arrivals=63 multi_delta_frames=0 max_projected_target_error=0.175200 max_interval_vs_tMs_error_ms=0.010
+  interval_ms min/p50/max=31.76/50.03/83.59
+  authoritative_disp_as_ms_of_walk min/p50/max=39.83/47.13/63.98 mean_abs_disp_minus_50ms_walk=0.021252
+  disp/(0.004*arrival_interval) min/p50/max=0.549/0.938/1.469
+  early_<45ms n=13 p50_disp_ms=46.35 min=45.22 max=47.55
+  mid_45_55ms n=37 p50_disp_ms=46.90 min=39.83 max=61.94
+  late_>55ms n=13 p50_disp_ms=62.30 min=45.89 max=63.98
+  target lags the arrival: 79db054 queues a new segment while the previous travel is unfinished, so targetX/targetY can update on the next frame. snapLdx/snapLdy on the arrival row are still the authoritative displacement.
+-- E0-720 --
+open_W_3s
+  arrivals=64 multi_delta_frames=0 max_projected_target_error=0.000050 max_interval_vs_tMs_error_ms=0.010
+  interval_ms min/p50/max=24.14/50.04/66.96
+  authoritative_disp_as_ms_of_walk min/p50/max=40.48/47.09/65.37 mean_abs_disp_minus_50ms_walk=0.020245
+  disp/(0.004*arrival_interval) min/p50/max=0.729/0.943/1.832
+  early_<45ms n=11 p50_disp_ms=46.35 min=44.19 max=49.29
+  mid_45_55ms n=43 p50_disp_ms=47.06 min=40.48 max=62.44
+  late_>55ms n=10 p50_disp_ms=61.24 min=47.91 max=65.37
+open_D_3s
+  arrivals=63 multi_delta_frames=0 max_projected_target_error=0.000056 max_interval_vs_tMs_error_ms=0.010
+  interval_ms min/p50/max=32.09/50.07/83.28
+  authoritative_disp_as_ms_of_walk min/p50/max=43.19/47.23/63.99 mean_abs_disp_minus_50ms_walk=0.019302
+  disp/(0.004*arrival_interval) min/p50/max=0.562/0.941/1.459
+  early_<45ms n=13 p50_disp_ms=46.74 min=43.19 max=47.82
+  mid_45_55ms n=36 p50_disp_ms=46.86 min=43.24 max=52.64
+  late_>55ms n=14 p50_disp_ms=62.00 min=46.81 max=63.99
+-- E0-1080 --
+open_W_3s
+  arrivals=64 multi_delta_frames=0 max_projected_target_error=0.000100 max_interval_vs_tMs_error_ms=0.010
+  interval_ms min/p50/max=31.36/49.96/68.40
+  authoritative_disp_as_ms_of_walk min/p50/max=38.47/47.52/64.52 mean_abs_disp_minus_50ms_walk=0.020178
+  disp/(0.004*arrival_interval) min/p50/max=0.888/0.962/1.413
+  early_<45ms n=13 p50_disp_ms=45.82 min=38.47 max=47.45
+  mid_45_55ms n=38 p50_disp_ms=47.27 min=44.62 max=51.69
+  late_>55ms n=13 p50_disp_ms=62.12 min=60.56 max=64.52
+open_D_3s
+  arrivals=64 multi_delta_frames=0 max_projected_target_error=0.000100 max_interval_vs_tMs_error_ms=0.010
+  interval_ms min/p50/max=32.44/50.07/67.16
+  authoritative_disp_as_ms_of_walk min/p50/max=32.30/47.16/67.97 mean_abs_disp_minus_50ms_walk=0.023941
+  disp/(0.004*arrival_interval) min/p50/max=0.804/0.954/1.432
+  early_<45ms n=9 p50_disp_ms=44.87 min=32.30 max=47.43
+  mid_45_55ms n=46 p50_disp_ms=46.85 min=39.10 max=64.51
+  late_>55ms n=9 p50_disp_ms=64.72 min=61.91 max=67.97
+
+== Offline replay of E1 arrivals ==
+Frame order: apply that frame's snapshot, then tick unscaledDtMs, then camera lerp and 128 PPU snap.
+First arrival uses the client rule: no previous snapshot, so playback interval stays 50 ms.
+Later arrivals use CSV snapIntervalMs, capped at 250 ms. Sub-1 ms stays 50 ms.
+-- E1-720 open_W_3s device stalls=0 jumps=26 scr_rev=33 p50=1.886 max=2.901 clean=181 --
+8e95025: stalls=13 jumps=16 scr_rev=72 p50=1.891 max=3.867 ratio p10=0.9619218383467363 p90=1.3402226082360282 max=2.0454203267670015 lt075=13 band=152 gt135=16 body_err_p50=0.00004 body_err_max=0.02273 cam_err_max=0.00786 screen_dy_err_max=1.940 orders={'snap_then_tick': 14, 'tick_then_snap': 49} reanchors=0
+  early: n=13 interval_p50=33.30 disp_ms_p50=46.39 present_vs_50ms_disp p50=1.3327582523416794
+  mid: n=36 interval_p50=50.03 disp_ms_p50=46.85 present_vs_50ms_disp p50=1.0001675092644582
+  late: n=14 interval_p50=66.70 disp_ms_p50=61.84 present_vs_50ms_disp p50=0.6668266922707633
+79db054: stalls=0 jumps=26 scr_rev=28 p50=1.885 max=2.929 ratio p10=0.9826600495987096 p90=1.4589084854231265 max=1.5542920575058048 lt075=0 band=155 gt135=26 body_err_p50=0.00107 body_err_max=0.00418 cam_err_max=0.00786 screen_dy_err_max=0.751 orders={'snap_then_tick': 62, 'tick_then_snap': 1} reanchors=0
+  early: n=13 interval_p50=33.30 disp_ms_p50=46.39 present_vs_50ms_disp p50=1.3154718627312016
+  mid: n=36 interval_p50=50.03 disp_ms_p50=46.85 present_vs_50ms_disp p50=0.9993647465296349
+  late: n=14 interval_p50=66.70 disp_ms_p50=61.84 present_vs_50ms_disp p50=0.7491759065028464
+2099cce: stalls=0 jumps=26 scr_rev=28 p50=1.885 max=2.929 ratio p10=0.9826600495987096 p90=1.4589084854231265 max=1.5542920575058048 lt075=0 band=155 gt135=26 body_err_p50=0.00107 body_err_max=0.00418 cam_err_max=0.00786 screen_dy_err_max=0.751 orders={'snap_then_tick': 62, 'tick_then_snap': 1} reanchors=0
+  early: n=13 interval_p50=33.30 disp_ms_p50=46.39 present_vs_50ms_disp p50=1.3154718627312016
+  mid: n=36 interval_p50=50.03 disp_ms_p50=46.85 present_vs_50ms_disp p50=0.9993647465296349
+  late: n=14 interval_p50=66.70 disp_ms_p50=61.84 present_vs_50ms_disp p50=0.7491759065028464
+-- E1-1080 open_W_3s device stalls=1 jumps=12 scr_rev=52 p50=2.842 max=5.248 clean=181 --
+8e95025: stalls=2 jumps=9 scr_rev=49 p50=2.834 max=5.603 ratio p10=0.9174805622582258 p90=1.3183782502527444 max=1.9769244791610219 lt075=2 band=170 gt135=9 body_err_p50=0.00005 body_err_max=0.02234 cam_err_max=0.00786 screen_dy_err_max=2.848 orders={'snap_then_tick': 10, 'tick_then_snap': 53} reanchors=0
+  early: n=2 interval_p50=34.20 disp_ms_p50=42.96 present_vs_50ms_disp p50=1.000215576660938
+  mid: n=58 interval_p50=50.02 disp_ms_p50=46.88 present_vs_50ms_disp p50=1.0001600256040966
+  late: n=3 interval_p50=66.95 disp_ms_p50=62.93 present_vs_50ms_disp p50=0.9932361878197268
+79db054: stalls=0 jumps=9 scr_rev=41 p50=2.848 max=5.012 ratio p10=0.925044393594037 p90=1.3076874246175165 max=1.7602796468739201 lt075=1 band=171 gt135=9 body_err_p50=0.00118 body_err_max=0.00553 cam_err_max=0.00786 screen_dy_err_max=1.105 orders={'snap_then_tick': 60, 'tick_then_snap': 3} reanchors=0
+  early: n=2 interval_p50=34.20 disp_ms_p50=42.96 present_vs_50ms_disp p50=1.3073370495802723
+  mid: n=58 interval_p50=50.02 disp_ms_p50=46.88 present_vs_50ms_disp p50=0.9998903415883009
+  late: n=3 interval_p50=66.95 disp_ms_p50=62.93 present_vs_50ms_disp p50=0.746825989544436
+2099cce: stalls=0 jumps=9 scr_rev=41 p50=2.848 max=5.012 ratio p10=0.925044393594037 p90=1.3076874246175165 max=1.7602796468739201 lt075=1 band=171 gt135=9 body_err_p50=0.00118 body_err_max=0.00553 cam_err_max=0.00786 screen_dy_err_max=1.105 orders={'snap_then_tick': 60, 'tick_then_snap': 3} reanchors=0
+  early: n=2 interval_p50=34.20 disp_ms_p50=42.96 present_vs_50ms_disp p50=1.3073370495802723
+  mid: n=58 interval_p50=50.02 disp_ms_p50=46.88 present_vs_50ms_disp p50=0.9998903415883009
+  late: n=3 interval_p50=66.95 disp_ms_p50=62.93 present_vs_50ms_disp p50=0.746825989544436
+
+== E0 CSV replayed with 8e95025 fixed 50 ms rule, for the 13 and 38 baseline ==
+E0-720 device stalls=9 jumps=13 scr_rev=41 p50=1.894 max=3.866 clean=181 | offline stalls=9 jumps=13 scr_rev=41 body_err_max=0.00005 cam_err_max=0.00005 orders={'snap_then_tick': 64, 'tick_then_snap': 0}
+E0-1080 device stalls=13 jumps=13 scr_rev=38 p50=2.893 max=6.605 clean=180 | offline stalls=13 jumps=13 scr_rev=37 body_err_max=0.00010 cam_err_max=0.00005 orders={'snap_then_tick': 64, 'tick_then_snap': 0}
+
+== Correlation: arrival interval versus next-interval presentation speed on the device CSV ==
+-- E1-720 open_W_3s --
+device present px/ms early=0.14755181341835205 mid=0.11343854088472928 late=0.10953981208421917 disp_ms p50=46.92
+corr interval_vs_disp_ms=0.7533926263292491 corr interval_vs_present_speed=-0.7760194740809512
+-- E1-1080 open_W_3s --
+device present px/ms early=0.21593855016802685 mid=0.17889475589727907 late=0.17137675361391155 disp_ms p50=46.95
+corr interval_vs_disp_ms=0.19696714477351912 corr interval_vs_present_speed=-0.20977951421725222
+-- E0-720 open_W_3s --
+device present px/ms early=0.09520880188828192 mid=0.12908652357230194 late=0.1343117498110681 disp_ms p50=47.09
+corr interval_vs_disp_ms=0.5861522776889799 corr interval_vs_present_speed=0.48108854519018496
+-- E0-1080 open_W_3s --
+device present px/ms early=0.1647774855011724 mid=0.18227787069352497 late=0.2318150585960148 disp_ms p50=47.52
+corr interval_vs_disp_ms=0.8633191438090156 corr interval_vs_present_speed=0.471690261657942
+
+十一、修改后的离线回放
+这一段仍是离线模型，不是 Windows、WebGL 或 Unity 实测。
+按键方向取该段第一次非零权威位移的方向。按键从本段第 0 帧起保持。
+表现按 0.004 逻辑单位每毫秒步行。快照只更新权威目标和逻辑坐标，播放速度不使用到达间隔，也不使用位移除以间隔。
+纠偏死区 0.22 逻辑单位，超出后每帧最多改变步长的 10%。超前超过 0.36 逻辑单位时停止前进，按键保持期间不反向。
+CSV 没有包相对本帧 Tick 的先后。下面分别列出先快照后 Tick，以及先 Tick 后快照。
+-- E1-720 open_W_3s device stalls=0 jumps=26 scr_rev=33 p50=1.886 max=2.901 clean=181 --
+predict snap_then_tick: stalls=0 jumps=0 scr_rev=0 p50=2.011 max=2.270 ratio p10=0.9999999999999951 p90=1.0000000000000047 max=1.128660585693713 lt075=0 band=181 gt135=0 reanchors=0 lead_stops=0 max_lead_proj=0.07550
+  early: n=13 interval_p50=33.30 disp_ms_p50=46.39 present_proj_per_s p50=1.41421 present_vs_50ms_disp p50=1.0762660292032638
+  mid: n=36 interval_p50=50.03 disp_ms_p50=46.85 present_proj_per_s p50=1.41421 present_vs_50ms_disp p50=1.066526065138081
+  late: n=14 interval_p50=66.70 disp_ms_p50=61.84 present_proj_per_s p50=1.41421 present_vs_50ms_disp p50=0.8017083686922271
+  model_first_move frame=0 tMs=13.03 device_input_latency_ms=62.79
+predict tick_then_snap: stalls=0 jumps=0 scr_rev=7 p50=2.011 max=2.270 ratio p10=0.9999999999999951 p90=1.0000000000000047 max=1.128660585693713 lt075=0 band=181 gt135=0 reanchors=0 lead_stops=0 max_lead_proj=0.09435
+  early: n=13 interval_p50=33.30 disp_ms_p50=46.39 present_proj_per_s p50=1.41421 present_vs_50ms_disp p50=1.0545962433803793
+  mid: n=36 interval_p50=50.03 disp_ms_p50=46.85 present_proj_per_s p50=1.41421 present_vs_50ms_disp p50=1.0655285349134724
+  late: n=14 interval_p50=66.70 disp_ms_p50=61.84 present_proj_per_s p50=1.41421 present_vs_50ms_disp p50=0.7980889178177701
+  model_first_move frame=0 tMs=13.03 device_input_latency_ms=62.79
+-- E1-720 open_D_3s device stalls=0 jumps=26 scr_rev=46 p50=3.763 max=6.118 clean=180 --
+predict snap_then_tick: stalls=0 jumps=0 scr_rev=3 p50=4.022 max=4.022 ratio p10=1.0 p90=1.0000000624831622 max=1.000000153027093 lt075=0 band=180 gt135=0 reanchors=0 lead_stops=0 max_lead_proj=0.14140
+  early: n=14 interval_p50=33.25 disp_ms_p50=46.46 present_proj_per_s p50=2.82843 present_vs_50ms_disp p50=1.0713739067341863
+  mid: n=35 interval_p50=50.06 disp_ms_p50=46.74 present_proj_per_s p50=2.82843 present_vs_50ms_disp p50=1.0609253988870835
+  late: n=14 interval_p50=66.77 disp_ms_p50=61.71 present_proj_per_s p50=2.82843 present_vs_50ms_disp p50=0.809509763465362
+  model_first_move frame=0 tMs=17.18 device_input_latency_ms=83.24
+predict tick_then_snap: stalls=0 jumps=0 scr_rev=2 p50=4.022 max=4.022 ratio p10=0.9999999803923107 p90=1.0000000624831622 max=1.000000153027093 lt075=0 band=180 gt135=0 reanchors=0 lead_stops=0 max_lead_proj=0.18382
+  early: n=14 interval_p50=33.25 disp_ms_p50=46.46 present_proj_per_s p50=2.82843 present_vs_50ms_disp p50=1.0677338599163824
+  mid: n=35 interval_p50=50.06 disp_ms_p50=46.74 present_proj_per_s p50=2.82843 present_vs_50ms_disp p50=1.0606601603506332
+  late: n=14 interval_p50=66.77 disp_ms_p50=61.71 present_proj_per_s p50=2.82843 present_vs_50ms_disp p50=0.8058197070772468
+  model_first_move frame=0 tMs=17.18 device_input_latency_ms=83.24
+-- E1-1080 open_W_3s device stalls=1 jumps=12 scr_rev=52 p50=2.842 max=5.248 clean=181 --
+predict snap_then_tick: stalls=0 jumps=0 scr_rev=2 p50=3.017 max=4.010 ratio p10=0.9999999999999953 p90=1.0000000000000047 max=1.3292126740278454 lt075=0 band=181 gt135=0 reanchors=0 lead_stops=0 max_lead_proj=0.08537
+  early: n=2 interval_p50=34.20 disp_ms_p50=42.96 present_proj_per_s p50=1.37886 present_vs_50ms_disp p50=1.0649198511845648
+  mid: n=58 interval_p50=50.02 disp_ms_p50=46.88 present_proj_per_s p50=1.41421 present_vs_50ms_disp p50=1.054596243380389
+  late: n=3 interval_p50=66.95 disp_ms_p50=62.93 present_proj_per_s p50=1.41421 present_vs_50ms_disp p50=0.7945020013332034
+  model_first_move frame=0 tMs=12.96 device_input_latency_ms=79.37
+predict tick_then_snap: stalls=0 jumps=0 scr_rev=8 p50=3.017 max=4.010 ratio p10=0.9000000000000137 p90=1.0000000000000047 max=1.3292126740278454 lt075=0 band=181 gt135=0 reanchors=0 lead_stops=0 max_lead_proj=0.09618
+  early: n=2 interval_p50=34.20 disp_ms_p50=42.96 present_proj_per_s p50=1.37886 present_vs_50ms_disp p50=1.041002703619346
+  mid: n=58 interval_p50=50.02 disp_ms_p50=46.88 present_proj_per_s p50=1.41421 present_vs_50ms_disp p50=1.0427712511777292
+  late: n=3 interval_p50=66.95 disp_ms_p50=62.93 present_proj_per_s p50=1.41421 present_vs_50ms_disp p50=0.7945020013332008
+  model_first_move frame=0 tMs=12.96 device_input_latency_ms=79.37
+-- E1-1080 open_D_3s device stalls=0 jumps=22 scr_rev=43 p50=5.67 max=8.602 clean=180 --
+predict snap_then_tick: stalls=0 jumps=0 scr_rev=1 p50=6.033 max=6.033 ratio p10=1.0 p90=1.0000000000000047 max=1.0000000000000047 lt075=0 band=180 gt135=0 reanchors=0 lead_stops=0 max_lead_proj=0.15556
+  early: n=13 interval_p50=33.38 disp_ms_p50=46.35 present_proj_per_s p50=2.82843 present_vs_50ms_disp p50=1.0729996679613825
+  mid: n=37 interval_p50=50.03 disp_ms_p50=46.90 present_proj_per_s p50=2.82843 present_vs_50ms_disp p50=1.0609254031306041
+  late: n=13 interval_p50=66.81 disp_ms_p50=62.30 present_proj_per_s p50=2.82843 present_vs_50ms_disp p50=0.8026184044753554
+  model_first_move frame=0 tMs=17.27 device_input_latency_ms=83.59
+predict tick_then_snap: stalls=0 jumps=0 scr_rev=8 p50=6.033 max=6.033 ratio p10=0.9928628363987733 p90=1.0000000000000047 max=1.0000000000000047 lt075=0 band=180 gt135=0 reanchors=0 lead_stops=0 max_lead_proj=0.19213
+  early: n=13 interval_p50=33.38 disp_ms_p50=46.35 present_proj_per_s p50=2.82843 present_vs_50ms_disp p50=1.068944491589641
+  mid: n=37 interval_p50=50.03 disp_ms_p50=46.90 present_proj_per_s p50=2.82843 present_vs_50ms_disp p50=1.0609254031306041
+  late: n=13 interval_p50=66.81 disp_ms_p50=62.30 present_proj_per_s p50=2.82843 present_vs_50ms_disp p50=0.8026183668405775
+  model_first_move frame=0 tMs=17.27 device_input_latency_ms=83.59
+model_first_move 是按键已保持、身体已放置时，离线表现第一次移动的时刻。
+它不是实机按键 P95。79db054 的实机 P95 仍是约 83.4 到 83.6 毫秒，本任务没有重测，也不能写成已经达到 50 毫秒。
+Windows 未测；WebGL 未测；Unity 未启动；实机复测未做。
+
+十二、修改前后怎么读
+
+修改前，79db054 和 2099cce 的离线 720p W 都是 stalls 0、jumps 26、scr_rev 28。实机 jumps 26 被复现，实机 scr_rev 33 没有完全复现。
+修改前，离线 1080p W 是 stalls 0、jumps 9、scr_rev 41。实机 stalls 1、jumps 12、scr_rev 52 都没有被自由回放完全复现。
+修改后，同一套 E1 到达和 snapLdx/snapLdy 送进预测模型。720p W 在先快照后 Tick 时 stalls 0、jumps 0、scr_rev 0，中位 2.011 px，p10 和 p90 都是 1.000，最大速度比 1.129。先 Tick 后快照时 scr_rev 为 7，jumps 仍为 0。
+修改后，1080p W 先快照后 Tick 时 stalls 0、jumps 0、scr_rev 2，中位 3.017 px，最大 4.010 px，最大速度比 1.329。该最大帧的 unscaledDtMs 是 22.15，其余帧约 16.66，步长变大来自这一帧时长，不是快照跳变。先 Tick 后快照时 scr_rev 为 8，p10 为 0.900。
+早到、中段、晚到的表现速度中位相同。720p W 三段都是 1.41421 投影单位每秒。晚到的 present_vs_50ms_disp 约 0.80，是因为晚到位移本身更大，不是表现变慢。修改后的离线模型里，早到变快、晚到变慢不再出现。
+720p W 的 jumps 26 和 1080p W 的 scr_rev 52 是修改前实机和修改前模型要解释的现象。修改后的离线模型不再复现 jumps 26。1080p 的屏幕反向降到个位数，但仍不是实机复测。
+超前投影最大约 0.075 到 0.192，没有碰到 0.36 的停止线，重锚次数为 0。
+离线按键延迟：记录第 0 帧时按键已经按下，模型在该帧开始移动。720p W 第 0 帧 tMs 为 13.03，1080p W 为 12.96。这只说明模型不必等第一包快照。它不是实机 P95，也不是已经达到 50 毫秒的证据。
+
+十三、修改后仍未关闭的风险
+
+自己角色不再把未完成位移排进本地队列，自己路径上的队列积压不再按旧方式增长。远端缓冲突发时仍会丢掉旧样本。
+换装时图集未就绪，仍会在就绪后跳到当前逻辑点。这次没有改这条路径。
+停止改为松开按键后按步行速度靠向最新权威点，不再等一段按到达间隔播放的位移。反向改为按键立刻改表现方向。若权威还没转过来，表现最多超前 0.36 逻辑单位后停下，等权威回来。实机未测。
+自己表现不再用超过 0.25 秒截断，也不再用小于 1 毫秒改播 50 毫秒。这两条规则还留在非预测的 Snapshot 路径里，远端第一次放置或换装时仍可能走到。
+按键保持但服务端碰撞挡住时，客户端不做权威碰撞。表现可以继续走到超前上限再停。E1 的 W 没有碰撞行，这条没有用实机核对。
+名牌 1080p 的 2.25 px 和 720p 的 1.17 px 仍未从源码和 CSV 单独确认，没有改名牌，门限仍是 2.0 px。
+3 秒若按 60 赫兹重跑，应按约 180 个渲染帧计。33、50、67 毫秒只是到包间隔。修改后的 60 赫兹离线回放里，这三种间隔的移动帧步长都是 0.037268，没有再随间隔改变。
+Windows、WebGL、Unity 和实机复测都未做。

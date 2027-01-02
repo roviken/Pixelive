@@ -215,7 +215,19 @@ namespace Pixelive
         private bool placed;
         private bool reenter;
         private bool reanchorPending;
+        private bool selfPredict;
+        private bool driveHeld;
+        private Vector2 driveLogical;
+        private PixelivePlazaConfig plaza;
         private readonly List<TravelSegment> queuedTravel = new List<TravelSegment>(4);
+        // Presentation may lead the latest authority by this much logical walk
+        // while a key is held. It stays below the re-anchor slack.
+        private const float LeadLimit = 0.36f;
+        // While a key is held, stay at walk speed inside this logical deadband.
+        // One snapshot is about 0.2 logical units, so packet timing does not set speed.
+        private const float CorrectDeadband = 0.22f;
+        // Outside the deadband, correction may change this frame by at most this fraction.
+        private const float CorrectFraction = 0.10f;
         // Town walk is 0.004 logical units per ms. A snapshot may also include a
         // collision push, bounded here by two player radii. There is no teleport flag.
         private const float MoveSpeedPerMs = 0.004f;
@@ -234,6 +246,16 @@ namespace Pixelive
         // drop whatever travel belonged to the previous room.
         public void BeginRoomReentry() => reenter = true;
 
+        // Self presentation predicts at walk speed. Remote actors never call this.
+        public void EnableSelfPrediction() => selfPredict = true;
+
+        public void SetSelfDrive(Vector2 logical, bool held)
+        {
+            if (!selfPredict) return;
+            driveLogical = held ? logical : Vector2.zero;
+            driveHeld = held && logical.sqrMagnitude > 0.0001f;
+        }
+
         public PixeliveAtlasActor(PixeliveAtlasLibrary library, PixeliveTownActor pose, SpriteRenderer body)
         {
             this.library = library;
@@ -247,6 +269,7 @@ namespace Pixelive
 
         public bool Snapshot(Vector2 logical, PixelivePlazaConfig plaza, string role, string appearance)
         {
+            this.plaza = plaza;
             Vector3 previousEnd = plaza.Project(pose.LastLogicalPos);
             Vector3 nextEnd = plaza.Project(logical);
             var delta = logical - pose.LastLogicalPos;
@@ -273,6 +296,15 @@ namespace Pixelive
                 target = nextEnd;
                 moving = false;
                 reanchorPending = true;
+            }
+            else if (selfPredict)
+            {
+                // Logical authority still advances below. Presentation stays put
+                // and Tick walks at the held-key speed, then corrects within bounds.
+                queuedTravel.Clear();
+                pendingTravel = Vector3.zero;
+                remaining = 0f;
+                target = nextEnd;
             }
             else
             {
@@ -354,6 +386,74 @@ namespace Pixelive
             return true;
         }
 
+        private void TickSelf(float dt, float cycle)
+        {
+            if (plaza == null) return;
+            Vector3 pos = body.transform.position;
+            Vector3 walk = Vector3.zero;
+            float walkLen = 0f;
+            Vector3 dir = Vector3.zero;
+            if (driveHeld)
+            {
+                float mag = Mathf.Max(1f, driveLogical.magnitude);
+                Vector2 logicalStep = driveLogical * (MoveSpeedPerMs * dt * 1000f / mag);
+                walk = plaza.Project(logicalStep);
+                walkLen = walk.magnitude;
+                if (walkLen > 0.0000001f)
+                {
+                    dir = walk / walkLen;
+                    float aheadAlong = Vector3.Dot(pos - target, dir);
+                    float leadProj = plaza.Project(driveLogical * (LeadLimit / mag)).magnitude;
+                    // Ahead of the lead limit, stop. Do not reverse while the key stays held.
+                    if (aheadAlong > leadProj)
+                    {
+                        walk = Vector3.zero;
+                        walkLen = 0f;
+                    }
+                }
+            }
+            Vector3 next;
+            if (!driveHeld)
+            {
+                // Released keys settle toward the latest authority at walk speed.
+                Vector3 error = target - pos;
+                float cap = plaza.Project(new Vector2(MoveSpeedPerMs * dt * 1000f, 0f)).magnitude;
+                if (error.magnitude <= cap) next = target;
+                else next = pos + error.normalized * cap;
+            }
+            else if (walkLen <= 0.0000001f)
+            {
+                next = pos;
+            }
+            else
+            {
+                // Walk at the stable speed. Inside the deadband the snapshot does
+                // not change this frame's speed. Outside it, correction stays small
+                // and cannot reverse the held direction.
+                next = pos + walk;
+                Vector3 error = target - next;
+                float alongErr = Vector3.Dot(error, dir);
+                Vector3 side = error - dir * alongErr;
+                float deadband = plaza.Project(driveLogical * (CorrectDeadband / Mathf.Max(1f, driveLogical.magnitude))).magnitude;
+                float budget = walkLen * CorrectFraction;
+                float alongCorr = 0f;
+                if (alongErr > deadband) alongCorr = Mathf.Min(alongErr - deadband, budget);
+                else if (alongErr < -deadband) alongCorr = Mathf.Max(alongErr + deadband, -budget);
+                if (walkLen + alongCorr < 0f) alongCorr = -walkLen;
+                float sideBudget = budget;
+                Vector3 sideCorr = side.magnitude <= sideBudget ? side : side.normalized * sideBudget;
+                next += dir * alongCorr + sideCorr;
+                Vector3 delta = next - pos;
+                float maxStep = walkLen * (1f + CorrectFraction);
+                if (delta.magnitude > maxStep) next = pos + delta.normalized * maxStep;
+                if (Vector3.Dot(next - pos, dir) < 0f) next = pos;
+            }
+            Vector3 travel = next - pos;
+            if (travel.sqrMagnitude > 0.0000001f) motion.Snapshot(travel, true, cycle);
+            else motion.Snapshot(Vector3.zero, false, cycle);
+            body.transform.position = next;
+        }
+
         private bool Ready()
         {
             foreach (var sheet in sheets)
@@ -398,28 +498,35 @@ namespace Pixelive
             }
             group.sortingOrder = body.sortingOrder;
             var spec = library.Spec;
-            float budget = dt;
-            while (budget > 0f && (remaining > 0f || queuedTravel.Count > 0))
+            if (selfPredict)
             {
-                if (remaining <= 0f)
-                {
-                    TravelSegment next = queuedTravel[0];
-                    queuedTravel.RemoveAt(0);
-                    pendingTravel = next.travel;
-                    remaining = next.duration;
-                    target = next.end;
-                }
-                if (remaining <= 0f) break;
-                float step = Mathf.Min(remaining, budget);
-                Vector3 travel = pendingTravel * (step / remaining);
-                if (step > 0f) motion.Snapshot(travel, true, spec.cycle);
-                remaining -= step;
-                pendingTravel -= travel;
-                budget -= step;
+                TickSelf(dt, spec.cycle);
             }
-            // The body is the presentation root for shadow, marker and label.
-            // Navigation and interaction continue reading the authoritative logical sample.
-            body.transform.position = target - pendingTravel;
+            else
+            {
+                float budget = dt;
+                while (budget > 0f && (remaining > 0f || queuedTravel.Count > 0))
+                {
+                    if (remaining <= 0f)
+                    {
+                        TravelSegment next = queuedTravel[0];
+                        queuedTravel.RemoveAt(0);
+                        pendingTravel = next.travel;
+                        remaining = next.duration;
+                        target = next.end;
+                    }
+                    if (remaining <= 0f) break;
+                    float step = Mathf.Min(remaining, budget);
+                    Vector3 travel = pendingTravel * (step / remaining);
+                    if (step > 0f) motion.Snapshot(travel, true, spec.cycle);
+                    remaining -= step;
+                    pendingTravel -= travel;
+                    budget -= step;
+                }
+                // The body is the presentation root for shadow, marker and label.
+                // Navigation and interaction continue reading the authoritative logical sample.
+                body.transform.position = target - pendingTravel;
+            }
             motion.Tick(dt, spec.idleFps);
             int index = motion.Row * 12 + motion.Column;
             if (index == previous) return;
