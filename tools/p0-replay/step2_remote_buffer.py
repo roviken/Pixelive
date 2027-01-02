@@ -51,9 +51,20 @@ class RemoteSnapshotBuffer:
         self.samples.append((arrived_at, pos))
         self.trim(arrived_at)
 
-    def drop_at(self, index: int) -> None:
-        self.dropped_at.append(self.samples[index][0])
+    MAX_DROPPED_AT = 32
+
+    def drop_at(self, index: int, play_at: float) -> None:
+        at = self.samples[index][0]
         self.samples.pop(index)
+        if any(abs(existing - at) <= 0.0000001 for existing in self.dropped_at):
+            return
+        if len(self.dropped_at) >= self.MAX_DROPPED_AT and self.samples:
+            oldest = self.samples[0][0]
+            for i, existing in enumerate(self.dropped_at):
+                if existing + 0.0000001 < oldest and existing + 0.0000001 < play_at:
+                    self.dropped_at.pop(i)
+                    break
+        self.dropped_at.append(at)
 
     def farthest_from(self, play_at: float) -> int:
         drop = 0
@@ -98,11 +109,11 @@ class RemoteSnapshotBuffer:
     def trim(self, now: float) -> None:
         play_at = now - DELAY
         while len(self.samples) > CAP:
-            self.drop_at(self.farthest_from(play_at))
+            self.drop_at(self.farthest_from(play_at), play_at)
         while len(self.samples) >= 2 and self.samples[1][0] <= play_at:
             self.samples.pop(0)
         while len(self.samples) > 1 and now - self.samples[0][0] > MAX_AGE:
-            self.drop_at(0)
+            self.drop_at(0, play_at)
         self.forget_passed_drops(play_at)
 
     def try_present(self, now: float):

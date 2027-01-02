@@ -291,6 +291,27 @@ namespace Pixelive
                     leaderEnd = Vector2.zero;
                     return true;
                 }
+
+                // When topCandidate overlaps an adjacent label or HUD, try shifting downward
+                // while staying free of face bounds and all occupied rects.
+                float downTop = topCandidate.yMin + RowStep;
+                for (int downStep = 0; downStep < 3; downStep++)
+                {
+                    Rect downCandidate = ClampRect(
+                        new Rect(safeAnchor.x - width * 0.5f, downTop, width, height),
+                        safeBounds);
+                    if (!FindFirstOverlap(downCandidate, out Rect downBlocker))
+                    {
+                        chosenRect = downCandidate;
+                        hasLeader = false;
+                        leaderStart = Vector2.zero;
+                        leaderEnd = Vector2.zero;
+                        return true;
+                    }
+                    downTop = Mathf.Max(downTop + RowStep, downBlocker.yMax + CollisionMargin);
+                    if (downTop + height > safeBounds.yMax)
+                        break;
+                }
             }
 
             // 4: Left callout with leader line, cleared outside centered-column blockers.
@@ -430,7 +451,45 @@ namespace Pixelive
                 }
             }
 
-            return ClampRect(new Rect(safeAnchor.x - width * 0.5f, safeAnchor.y - height - RowStep * 3.5f, width, height), safeBounds);
+            // Final fallback: pick the candidate with minimum total overlap area so the badge
+            // stays as clear of HUD, faces, and placed labels as possible.
+            Rect bestFallback = ClampRect(
+                new Rect(safeAnchor.x - width * 0.5f, safeAnchor.y - height - RowStep * 3.5f, width, height),
+                safeBounds);
+            float bestOverlap = TotalOverlapArea(bestFallback);
+            if (bestOverlap <= 0f) return bestFallback;
+
+            for (int row = 0; row < 3; row++)
+            {
+                float y = safeBounds.yMin + row * RowStep;
+                for (int col = 0; col < 5; col++)
+                {
+                    float x = safeBounds.xMin + col * (width + BadgeGap);
+                    Rect candidate = ClampRect(new Rect(x, y, width, height), safeBounds);
+                    float area = TotalOverlapArea(candidate);
+                    if (area < bestOverlap)
+                    {
+                        bestOverlap = area;
+                        bestFallback = candidate;
+                        if (bestOverlap <= 0f) return bestFallback;
+                    }
+                }
+            }
+            return bestFallback;
+        }
+
+        private float TotalOverlapArea(Rect candidate)
+        {
+            float total = 0f;
+            for (int i = 0; i < occupiedRects.Count; i++)
+            {
+                Rect o = occupiedRects[i];
+                if (!candidate.Overlaps(o)) continue;
+                float xOverlap = Mathf.Min(candidate.xMax, o.xMax) - Mathf.Max(candidate.xMin, o.xMin);
+                float yOverlap = Mathf.Min(candidate.yMax, o.yMax) - Mathf.Max(candidate.yMin, o.yMin);
+                if (xOverlap > 0f && yOverlap > 0f) total += xOverlap * yOverlap;
+            }
+            return total;
         }
 
         private static float GetBadgeRowTop(float anchorY, float height, int rowIndex)

@@ -76,27 +76,54 @@ def check_click_to_move_drive_62() -> bool:
 
 def check_same_time_burst_59() -> bool:
     buf = s2.RemoteSnapshotBuffer()
-    for i in range(1, 13):
+    for i in range(1, 501):
         buf.push((i * 0.2, 0.0), 1.0)
     if len(buf.samples) > s2.CAP:
+        return False
+    if len(buf.dropped_at) > buf.MAX_DROPPED_AT:
         return False
     pos = buf.try_present(1.101)
     if pos is None:
         return False
-    return abs(pos[0] - 2.40) <= 0.005 and abs(pos[1]) <= 0.005
+    return abs(pos[0] - 100.0) <= 0.005 and abs(pos[1]) <= 0.005
+
+
+def check_rtt98_continuous_start() -> bool:
+    rtt = 0.098
+    for dt in (1.0 / 60.0, 0.033, 0.050, 0.067):
+        actor = s1.Town8Travel((4.0, 4.0))
+        actor.placed = True
+        actor.presented = s1.project(4.0, 4.0)
+        actor.set_drive((1.0, 0.0))
+        t = 0.0
+        while t < 0.40:
+            t += dt
+            if t >= rtt:
+                actor.snapshot((4.0 + 0.004 * (t - rtt) * 1000.0, 4.0), t)
+            before = actor.presented
+            actor.tick(dt)
+            after = actor.presented
+            dx = after[0] - before[0]
+            if dx <= 1e-6:
+                return False
+        if actor.gait <= 0.0:
+            return False
+    return True
 
 
 def main() -> int:
     c58 = check_direction_switch_clears_stop_58()
     c62 = check_click_to_move_drive_62()
     c59 = check_same_time_burst_59()
+    crtt = check_rtt98_continuous_start()
 
     print("step5 offline behavioral sprint check; not a Windows or WebGL measurement")
     print("Windows untested; WebGL untested; Unity not started")
     print(f"direction_switch_clears_stop_58={c58}")
     print(f"click_to_move_drive_and_self_ignore_62={c62}")
-    print(f"same_time_12pkt_burst_converges_59={c59}")
-    return 0 if (c58 and c62 and c59) else 1
+    print(f"same_time_500pkt_burst_capped_and_converges_59={c59}")
+    print(f"rtt98_continuous_start_no_freeze={crtt}")
+    return 0 if (c58 and c62 and c59 and crtt) else 1
 
 
 if __name__ == "__main__":
