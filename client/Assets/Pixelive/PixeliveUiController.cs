@@ -1040,8 +1040,7 @@ namespace Pixelive
             for (int i = 0; i < rawInputs.Count; i++)
             {
                 var item = rawInputs[i];
-                if (!item.IsSelf && (!safeBounds.Contains(item.AnchorPanelPos) ||
-                    item.AnchorPanelPos.y < safeBounds.yMin + PixeliveNicknameLayoutSolver.LabelHeight)) continue;
+                if (!item.IsSelf && !safeBounds.Contains(item.AnchorPanelPos)) continue;
                 if (item.PlayerId == expandedNicknamePlayerId)
                 {
                     item.IsExpandedByUser = true;

@@ -55,11 +55,17 @@ class RemoteSnapshotBuffer:
 
     def drop_at(self, index: int) -> None:
         at = self.samples[index][0]
-        if not self.dropped_at or abs(self.dropped_at[-1] - at) > 0.0000001:
-            if len(self.dropped_at) >= self.MAX_DROPPED_AT:
-                self.dropped_at.pop(0)
-            self.dropped_at.append(at)
         self.samples.pop(index)
+        if any(abs(existing - at) <= 0.0000001 for existing in self.dropped_at):
+            return
+        if len(self.dropped_at) >= self.MAX_DROPPED_AT and self.samples:
+            oldest = self.samples[0][0]
+            newest = self.samples[-1][0]
+            for i, existing in enumerate(self.dropped_at):
+                if existing + 0.0000001 < oldest or existing - 0.0000001 > newest:
+                    self.dropped_at.pop(i)
+                    break
+        self.dropped_at.append(at)
 
     def farthest_from(self, play_at: float) -> int:
         drop = 0

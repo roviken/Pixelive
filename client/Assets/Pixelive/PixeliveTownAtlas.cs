@@ -689,8 +689,8 @@ namespace Pixelive
                 float mag = Mathf.Max(1f, driveLogical.magnitude);
                 float along = Vector2.Dot(delta, driveLogical) / mag;
                 if (along < 0f) return;
-                // Projecting the 0.36 point can land a hair over the limit.
-                // Aim just inside it so the stored presentation stays within 0.36.
+                // Projecting the LeadLimit point can land a hair over the limit.
+                // Aim just inside it so the stored presentation stays within LeadLimit.
                 float keep = Mathf.Min(LeadLimit, gap - 0.0001f);
                 if (keep < 0f) keep = 0f;
                 Vector2 capped = auth + delta / gap * keep;

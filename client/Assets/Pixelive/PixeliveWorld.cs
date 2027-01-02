@@ -78,12 +78,25 @@ public sealed class PixeliveWorld : MonoBehaviour
         void DropAt(int index)
         {
             double at = samples[index].At;
-            if (droppedAt.Count == 0 || Math.Abs(droppedAt[droppedAt.Count - 1] - at) > 0.0000001)
-            {
-                if (droppedAt.Count >= MaxDroppedAt) droppedAt.RemoveAt(0);
-                droppedAt.Add(at);
-            }
             samples.RemoveAt(index);
+            for (int i = 0; i < droppedAt.Count; i++)
+            {
+                if (Math.Abs(droppedAt[i] - at) <= 0.0000001) return;
+            }
+            if (droppedAt.Count >= MaxDroppedAt && samples.Count > 0)
+            {
+                double oldest = samples[0].At;
+                double newest = samples[samples.Count - 1].At;
+                for (int i = 0; i < droppedAt.Count; i++)
+                {
+                    if (droppedAt[i] + 0.0000001 < oldest || droppedAt[i] - 0.0000001 > newest)
+                    {
+                        droppedAt.RemoveAt(i);
+                        break;
+                    }
+                }
+            }
+            droppedAt.Add(at);
         }
 
         // Over the cap, drop the sample farthest from the playback time.
