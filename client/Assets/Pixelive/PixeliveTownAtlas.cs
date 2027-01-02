@@ -211,6 +211,7 @@ namespace Pixelive
         private int previous = -1;
         private Vector3 pendingTravel, target;
         private float remaining;
+        private float lastSnapshotTime = -1f;
         public bool Active => root.activeSelf;
         public int Frame => previous;
 
@@ -230,12 +231,28 @@ namespace Pixelive
             target = plaza.Project(logical);
             var delta = logical - pose.LastLogicalPos;
             bool moving = delta.sqrMagnitude > 0.0001f;
-            // The server samples at 20 Hz. Render the intervening displacement
-            // over that interval so an eastward sample does not skip 2-3 cells.
-            if (remaining > 0 && moving) motion.Snapshot(pendingTravel, true, library.Spec.cycle);
-            pendingTravel = moving ? plaza.Project(delta) : Vector3.zero;
-            remaining = moving ? 0.05f : 0;
-            if (!moving) motion.Snapshot(Vector3.zero, false, library.Spec.cycle);
+            // Snapshots carry no server time. Play this displacement over the
+            // observed gap since the previous snapshot. Keep unfinished travel
+            // on the presentation root instead of consuming it in this call.
+            float now = Time.unscaledTime;
+            float interval = 0.05f;
+            if (lastSnapshotTime >= 0f)
+            {
+                float gap = now - lastSnapshotTime;
+                if (gap >= 0.001f) interval = Mathf.Min(gap, 0.25f);
+            }
+            lastSnapshotTime = now;
+            if (moving)
+            {
+                pendingTravel = target - body.transform.position;
+                remaining = interval;
+            }
+            else
+            {
+                pendingTravel = Vector3.zero;
+                remaining = 0;
+                motion.Snapshot(Vector3.zero, false, library.Spec.cycle);
+            }
             string key = role + "|" + appearance;
             if (outfitKey != key)
             {
