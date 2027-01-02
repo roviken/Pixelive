@@ -75,7 +75,7 @@ public sealed class PixeliveWorld : MonoBehaviour
 
         const int MaxDroppedAt = 32;
 
-        void DropAt(int index)
+        void DropAt(int index, double playAt)
         {
             double at = samples[index].At;
             samples.RemoveAt(index);
@@ -86,10 +86,9 @@ public sealed class PixeliveWorld : MonoBehaviour
             if (droppedAt.Count >= MaxDroppedAt && samples.Count > 0)
             {
                 double oldest = samples[0].At;
-                double newest = samples[samples.Count - 1].At;
                 for (int i = 0; i < droppedAt.Count; i++)
                 {
-                    if (droppedAt[i] + 0.0000001 < oldest || droppedAt[i] - 0.0000001 > newest)
+                    if (droppedAt[i] + 0.0000001 < oldest && droppedAt[i] + 0.0000001 < playAt)
                     {
                         droppedAt.RemoveAt(i);
                         break;
@@ -164,9 +163,9 @@ public sealed class PixeliveWorld : MonoBehaviour
         public void Trim(double now)
         {
             double playAt = now - DelaySeconds;
-            while (samples.Count > Cap) DropAt(FarthestFrom(playAt));
+            while (samples.Count > Cap) DropAt(FarthestFrom(playAt), playAt);
             while (samples.Count >= 2 && samples[1].At <= playAt) samples.RemoveAt(0);
-            while (samples.Count > 1 && now - samples[0].At > MaxAgeSeconds) DropAt(0);
+            while (samples.Count > 1 && now - samples[0].At > MaxAgeSeconds) DropAt(0, playAt);
             ForgetPassedDrops(playAt);
         }
 

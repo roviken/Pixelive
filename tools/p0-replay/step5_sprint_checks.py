@@ -89,26 +89,26 @@ def check_same_time_burst_59() -> bool:
 
 
 def check_rtt98_continuous_start() -> bool:
-    actor = s1.Town8Travel((4.0, 4.0))
-    actor.placed = True
-    actor.presented = s1.project(4.0, 4.0)
-    actor.set_drive((1.0, 0.0))
-    dt = 1.0 / 60.0
-    wait_frames = 0
-    pullbacks = 0
-    # Simulate 60Hz continuous hold with RTT=98ms: first moving snapshot arrives at f=10 (~167ms).
-    for f in range(1, 15):
-        if f >= 10:
-            actor.snapshot((4.0 + 0.004 * (f - 9) * dt * 1000.0, 4.0), f * dt)
-        before = actor.presented
-        actor.tick(dt)
-        after = actor.presented
-        dx = after[0] - before[0]
-        if dx < -1e-6:
-            pullbacks += 1
-        elif dx <= 1e-6:
-            wait_frames += 1
-    return pullbacks == 0 and wait_frames == 0 and actor.gait > 0.0
+    rtt = 0.098
+    for dt in (1.0 / 60.0, 0.033, 0.050, 0.067):
+        actor = s1.Town8Travel((4.0, 4.0))
+        actor.placed = True
+        actor.presented = s1.project(4.0, 4.0)
+        actor.set_drive((1.0, 0.0))
+        t = 0.0
+        while t < 0.40:
+            t += dt
+            if t >= rtt:
+                actor.snapshot((4.0 + 0.004 * (t - rtt) * 1000.0, 4.0), t)
+            before = actor.presented
+            actor.tick(dt)
+            after = actor.presented
+            dx = after[0] - before[0]
+            if dx <= 1e-6:
+                return False
+        if actor.gait <= 0.0:
+            return False
+    return True
 
 
 def main() -> int:
