@@ -185,6 +185,7 @@ class PredictTravel:
         self.last_time = None
         self.drive = drive
         self.held = True
+        self.authority_held_stop = False
         self.lead_stops = 0
         self.max_lead = 0.0
         self.pending = (0.0, 0.0)
@@ -202,8 +203,10 @@ class PredictTravel:
             self.presented = self.target
             self.held = False
             self.reanchors += 1
+            self.authority_held_stop = False
         else:
             self.target = project(*logical)
+            self.authority_held_stop = self.held and jump * jump <= 0.0001
         self.logical = logical
 
     def tick(self, dt):
@@ -223,19 +226,17 @@ class PredictTravel:
                 direction = (walk[0] / walk_len, walk[1] / walk_len)
                 ahead = (pos[0] - self.target[0], pos[1] - self.target[1])
                 ahead_along = ahead[0] * direction[0] + ahead[1] * direction[1]
-                lead = dist(
-                    project(self.drive[0] * 0.36 / mag, self.drive[1] * 0.36 / mag),
-                    (0.0, 0.0),
-                )
                 self.max_lead = max(self.max_lead, ahead_along)
-                if ahead_along > lead:
-                    walk = (0.0, 0.0)
-                    walk_len = 0.0
-                    self.lead_stops += 1
-        if not self.held:
+        if not self.held or self.authority_held_stop:
             error = (self.target[0] - pos[0], self.target[1] - pos[1])
             err_len = dist(error, (0.0, 0.0))
-            cap = dist(project(SPEED * dt * 1000.0, 0.0), (0.0, 0.0))
+            logical = (2.0 * error[1] + error[0], 2.0 * error[1] - error[0])
+            mag = math.hypot(logical[0], logical[1])
+            if mag <= 1e-9:
+                cap = dist(project(SPEED * dt * 1000.0, 0.0), (0.0, 0.0))
+            else:
+                step = SPEED * dt * 1000.0 / mag
+                cap = dist(project(logical[0] * step, logical[1] * step), (0.0, 0.0))
             if err_len <= cap:
                 nxt = self.target
             elif err_len > 0.0:
@@ -273,6 +274,16 @@ class PredictTravel:
             max_step = walk_len * 1.10
             if delta_len > max_step:
                 nxt = (pos[0] + delta[0] / delta_len * max_step, pos[1] + delta[1] / delta_len * max_step)
+            if (nxt[0] - pos[0]) * direction[0] + (nxt[1] - pos[1]) * direction[1] < 0.0:
+                nxt = pos
+            lead = dist(
+                project(self.drive[0] * 0.36 / mag, self.drive[1] * 0.36 / mag),
+                (0.0, 0.0),
+            )
+            ahead_after = (nxt[0] - self.target[0]) * direction[0] + (nxt[1] - self.target[1]) * direction[1]
+            if ahead_after > lead:
+                nxt = (nxt[0] - direction[0] * (ahead_after - lead), nxt[1] - direction[1] * (ahead_after - lead))
+                self.lead_stops += 1
             if (nxt[0] - pos[0]) * direction[0] + (nxt[1] - pos[1]) * direction[1] < 0.0:
                 nxt = pos
         self.presented = nxt

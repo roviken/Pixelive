@@ -28,6 +28,27 @@ def project(x: float, y: float) -> tuple[float, float]:
     return ((x - y) * 0.5, (x + y) * 0.25)
 
 
+def unproject(u: float, v: float) -> tuple[float, float]:
+    return (2.0 * v + u, 2.0 * v - u)
+
+
+def settle_toward(pos, goal, dt: float):
+    error = (goal[0] - pos[0], goal[1] - pos[1])
+    err_len = dist(error, (0.0, 0.0))
+    if err_len <= 1e-9:
+        return goal
+    logical = (2.0 * error[1] + error[0], 2.0 * error[1] - error[0])
+    mag = math.hypot(logical[0], logical[1])
+    if mag <= 1e-9:
+        cap = dist(project(SPEED * dt * 1000.0, 0.0), (0.0, 0.0))
+    else:
+        step = SPEED * dt * 1000.0 / mag
+        cap = dist(project(logical[0] * step, logical[1] * step), (0.0, 0.0))
+    if err_len <= cap:
+        return goal
+    return (pos[0] + error[0] / err_len * cap, pos[1] + error[1] / err_len * cap)
+
+
 def dist(a, b) -> float:
     return math.hypot(a[0] - b[0], a[1] - b[1])
 
@@ -58,6 +79,7 @@ class Town8Travel:
         self.walk_distance = 0.0
         self.drive = (0.0, 0.0)
         self.held = False
+        self.authority_held_stop = False
 
     def begin_room_reentry(self) -> None:
         self.reenter = True
@@ -65,6 +87,7 @@ class Town8Travel:
     def release(self) -> None:
         self.held = False
         self.drive = (0.0, 0.0)
+        self.authority_held_stop = False
 
     def set_drive(self, direction) -> None:
         if direction == (0.0, 0.0):
@@ -101,6 +124,9 @@ class Town8Travel:
             reanchored = True
             self.held = False
             self.drive = (0.0, 0.0)
+            self.authority_held_stop = False
+        elif self.held:
+            self.authority_held_stop = not moving
         # A snapshot does not press or release the key. Replay sets the drive
         # from the commanded key, including before the first moving snapshot.
         if reanchored or not self.placed:
@@ -127,22 +153,8 @@ class Town8Travel:
             walk_len = dist(walk, (0.0, 0.0))
             if walk_len > 1e-9:
                 direction = (walk[0] / walk_len, walk[1] / walk_len)
-                ahead = (pos[0] - self.target[0], pos[1] - self.target[1])
-                ahead_along = ahead[0] * direction[0] + ahead[1] * direction[1]
-                lead = dist(project(self.drive[0] * LEAD_LIMIT / mag, self.drive[1] * LEAD_LIMIT / mag), (0.0, 0.0))
-                if ahead_along > lead:
-                    walk = (0.0, 0.0)
-                    walk_len = 0.0
-        if not self.held:
-            error = (self.target[0] - pos[0], self.target[1] - pos[1])
-            err_len = dist(error, (0.0, 0.0))
-            cap = dist(project(SPEED * dt * 1000.0, 0.0), (0.0, 0.0))
-            if err_len <= cap:
-                nxt = self.target
-            elif err_len > 0.0:
-                nxt = (pos[0] + error[0] / err_len * cap, pos[1] + error[1] / err_len * cap)
-            else:
-                nxt = pos
+        if not self.held or self.authority_held_stop:
+            nxt = settle_toward(pos, self.target, dt)
         elif walk_len <= 1e-9:
             nxt = pos
         else:
@@ -177,6 +189,12 @@ class Town8Travel:
             max_step = walk_len * (1.0 + CORRECT_FRACTION)
             if delta_len > max_step:
                 nxt = (pos[0] + delta[0] / delta_len * max_step, pos[1] + delta[1] / delta_len * max_step)
+            if (nxt[0] - pos[0]) * direction[0] + (nxt[1] - pos[1]) * direction[1] < 0.0:
+                nxt = pos
+            lead = dist(project(self.drive[0] * LEAD_LIMIT / mag, self.drive[1] * LEAD_LIMIT / mag), (0.0, 0.0))
+            ahead_after = (nxt[0] - self.target[0]) * direction[0] + (nxt[1] - self.target[1]) * direction[1]
+            if ahead_after > lead:
+                nxt = (nxt[0] - direction[0] * (ahead_after - lead), nxt[1] - direction[1] * (ahead_after - lead))
             if (nxt[0] - pos[0]) * direction[0] + (nxt[1] - pos[1]) * direction[1] < 0.0:
                 nxt = pos
         travel = (nxt[0] - pos[0], nxt[1] - pos[1])
@@ -439,6 +457,94 @@ def check_reanchor(summary) -> bool:
     return ok
 
 
+def logical_lead(state) -> float:
+    here = unproject(*state.presented)
+    mag = max(1.0, math.hypot(state.drive[0], state.drive[1]))
+    return ((here[0] - state.logical[0]) * state.drive[0] + (here[1] - state.logical[1]) * state.drive[1]) / mag
+
+
+def blocked(logical) -> str:
+    x, y = logical
+    nearest_x = min(max(x, -12.0), -8.0)
+    nearest_y = min(max(y, -4.0), 0.0)
+    if (x - nearest_x) ** 2 + (y - nearest_y) ** 2 < 0.35 ** 2 - 1e-9:
+        return "cabin"
+    if math.hypot(x, y) < 1.60 - 1e-9:
+        return "tree"
+    return ""
+
+
+def check_prediction_bounds(summary) -> bool:
+    ok = True
+    for dt in (1.0 / 60.0, 0.033, 0.050, 0.067):
+        state = Town8Travel((0.0, 0.0))
+        state.snapshot((0.0, 0.0), 0.0)
+        state.set_drive((1.0, 0.0))
+        max_lead = 0.0
+        for _ in range(30):
+            state.tick(dt)
+            max_lead = max(max_lead, logical_lead(state))
+        summary.append(f"lead-clamp dt={dt:.5f} max_logical_lead={max_lead:.4f} within={max_lead <= LEAD_LIMIT + 1e-4}")
+        if max_lead > LEAD_LIMIT + 1e-4:
+            ok = False
+
+    for name, drive in (("W", (1.0, 1.0)), ("D", (1.0, -1.0)), ("east", (1.0, 0.0))):
+        state = Town8Travel((0.0, 0.0))
+        state.snapshot((0.0, 0.0), 0.0)
+        state.set_drive(drive)
+        for _ in range(8):
+            state.tick(0.016)
+        state.release()
+        before = state.presented
+        state.tick(0.016)
+        step = dist(before, state.presented)
+        mag = max(1.0, math.hypot(drive[0], drive[1]))
+        walk = dist(project(drive[0] * SPEED * 16.0 / mag, drive[1] * SPEED * 16.0 / mag), (0.0, 0.0))
+        east = dist(project(SPEED * 16.0, 0.0), (0.0, 0.0))
+        follows = abs(step - walk) <= 1e-6 or dist(state.presented, state.target) <= 1e-6
+        summary.append(
+            f"settle-{name}: step={step:.6f} walk_proj={walk:.6f} east_cap={east:.6f} follows_direction={follows}"
+        )
+        if not follows:
+            ok = False
+
+    # Authority stops at the cabin south face and the tree, key stays held.
+    for name, start, drive, axis, stop in (
+        ("cabin", (-10.0, -5.2), (0.0, 1.0), 1, -4.35),
+        ("tree", (-2.2, 0.0), (1.0, 0.0), 0, -1.6),
+    ):
+        state = Town8Travel(start)
+        state.snapshot(start, 0.0)
+        state.set_drive(drive)
+        logical = start
+        entered = ""
+        t = 0.0
+        while t < 0.80:
+            mag = max(1.0, math.hypot(drive[0], drive[1]))
+            step = SPEED * 0.016 * 1000.0 / mag
+            cand = [logical[0] + drive[0] * step, logical[1] + drive[1] * step]
+            if cand[axis] > stop:
+                cand[axis] = stop
+            logical = (cand[0], cand[1])
+            state.snapshot(logical, t)
+            state.tick(0.016)
+            hit = blocked(unproject(*state.presented))
+            if hit and not entered:
+                entered = hit
+            t += 0.016
+        body = unproject(*state.presented)
+        stayed_out = blocked(body) == ""
+        summary.append(
+            f"wall-{name}: entered={entered or 'none'} final_body=({body[0]:.4f},{body[1]:.4f}) "
+            f"authority=({logical[0]:.4f},{logical[1]:.4f}) stayed_out={stayed_out}"
+        )
+        # A lead of one snapshot can still cross before the stop snapshot.
+        # After authority has stopped, presentation must return and stay out.
+        if not stayed_out:
+            ok = False
+    return ok
+
+
 def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     alternate = [33, 50, 67, 33, 50, 67, 33, 50, 67]
@@ -515,6 +621,8 @@ def main() -> int:
     if not spawn_ok:
         failed = True
     if not check_reanchor(summary):
+        failed = True
+    if not check_prediction_bounds(summary):
         failed = True
     summary_path = OUT / "step1-summary.txt"
     summary_path.write_text("\n".join(summary) + "\n", encoding="utf-8")

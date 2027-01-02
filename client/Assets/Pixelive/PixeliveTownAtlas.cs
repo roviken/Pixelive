@@ -218,6 +218,9 @@ namespace Pixelive
         private bool selfPredict;
         private bool driveHeld;
         private Vector2 driveLogical;
+        // Set when a held-key snapshot does not advance authority. Presentation
+        // then stays on the stop side of that authoritative point.
+        private bool authorityHeldStop;
         private PixelivePlazaConfig plaza;
         private readonly List<TravelSegment> queuedTravel = new List<TravelSegment>(4);
         // Presentation may lead the latest authority by this much logical walk
@@ -254,6 +257,7 @@ namespace Pixelive
             if (!selfPredict) return;
             driveLogical = held ? logical : Vector2.zero;
             driveHeld = held && logical.sqrMagnitude > 0.0001f;
+            if (!driveHeld) authorityHeldStop = false;
         }
 
         public PixeliveAtlasActor(PixeliveAtlasLibrary library, PixeliveTownActor pose, SpriteRenderer body)
@@ -296,6 +300,7 @@ namespace Pixelive
                 target = nextEnd;
                 moving = false;
                 reanchorPending = true;
+                authorityHeldStop = false;
             }
             else if (selfPredict)
             {
@@ -305,6 +310,10 @@ namespace Pixelive
                 pendingTravel = Vector3.zero;
                 remaining = 0f;
                 target = nextEnd;
+                // A held key whose snapshot did not move is an authority stop.
+                // The first snapshots can still be at rest before the key, so
+                // this flag is set only while the key is already held.
+                authorityHeldStop = driveHeld && !moving;
             }
             else
             {
@@ -399,27 +408,18 @@ namespace Pixelive
                 Vector2 logicalStep = driveLogical * (MoveSpeedPerMs * dt * 1000f / mag);
                 walk = plaza.Project(logicalStep);
                 walkLen = walk.magnitude;
-                if (walkLen > 0.0000001f)
-                {
-                    dir = walk / walkLen;
-                    float aheadAlong = Vector3.Dot(pos - target, dir);
-                    float leadProj = plaza.Project(driveLogical * (LeadLimit / mag)).magnitude;
-                    // Ahead of the lead limit, stop. Do not reverse while the key stays held.
-                    if (aheadAlong > leadProj)
-                    {
-                        walk = Vector3.zero;
-                        walkLen = 0f;
-                    }
-                }
+                if (walkLen > 0.0000001f) dir = walk / walkLen;
             }
             Vector3 next;
             if (!driveHeld)
             {
-                // Released keys settle toward the latest authority at walk speed.
-                Vector3 error = target - pos;
-                float cap = plaza.Project(new Vector2(MoveSpeedPerMs * dt * 1000f, 0f)).magnitude;
-                if (error.magnitude <= cap) next = target;
-                else next = pos + error.normalized * cap;
+                // Released keys settle at the walk projection speed of this offset.
+                next = SettleToward(pos, target, dt);
+            }
+            else if (authorityHeldStop)
+            {
+                // Authority has stopped. Catch up to that point, and do not walk past it.
+                next = SettleToward(pos, target, dt);
             }
             else if (walkLen <= 0.0000001f)
             {
@@ -447,11 +447,31 @@ namespace Pixelive
                 float maxStep = walkLen * (1f + CorrectFraction);
                 if (delta.magnitude > maxStep) next = pos + delta.normalized * maxStep;
                 if (Vector3.Dot(next - pos, dir) < 0f) next = pos;
+                // Limit lead after this frame's trial step, not before it.
+                float leadProj = plaza.Project(driveLogical * (LeadLimit / Mathf.Max(1f, driveLogical.magnitude))).magnitude;
+                float aheadAfter = Vector3.Dot(next - target, dir);
+                if (aheadAfter > leadProj) next -= dir * (aheadAfter - leadProj);
+                if (Vector3.Dot(next - pos, dir) < 0f) next = pos;
             }
             Vector3 travel = next - pos;
             if (travel.sqrMagnitude > 0.0000001f) motion.Snapshot(travel, true, cycle);
             else motion.Snapshot(Vector3.zero, false, cycle);
             body.transform.position = next;
+        }
+
+        private Vector3 SettleToward(Vector3 pos, Vector3 goal, float dt)
+        {
+            Vector3 error = goal - pos;
+            float errLen = error.magnitude;
+            if (errLen <= 0.0000001f) return goal;
+            // Projected error back to a logical direction, then use that walk speed.
+            Vector2 logical = new Vector2(2f * error.y + error.x, 2f * error.y - error.x);
+            float mag = logical.magnitude;
+            float cap = mag <= 0.0000001f
+                ? plaza.Project(new Vector2(MoveSpeedPerMs * dt * 1000f, 0f)).magnitude
+                : plaza.Project(logical * (MoveSpeedPerMs * dt * 1000f / mag)).magnitude;
+            if (errLen <= cap) return goal;
+            return pos + error / errLen * cap;
         }
 
         private bool Ready()
