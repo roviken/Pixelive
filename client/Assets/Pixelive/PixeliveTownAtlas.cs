@@ -264,13 +264,24 @@ namespace Pixelive
         public void SetSelfDrive(Vector2 logical, bool held)
         {
             if (!selfPredict) return;
-            driveLogical = held ? logical : Vector2.zero;
-            driveHeld = held && logical.sqrMagnitude > 0.0001f;
-            if (!driveHeld)
+            bool nextHeld = held && logical.sqrMagnitude > 0.0001f;
+            if (!nextHeld)
             {
+                driveLogical = Vector2.zero;
+                driveHeld = false;
+                authorityHeldStop = false;
+                authorityMovedWhileHeld = false;
+                return;
+            }
+            if (driveHeld && (logical - driveLogical).sqrMagnitude > 0.0001f)
+            {
+                // Switching held direction clears any previous obstacle stop and
+                // waits for authority to advance in the new direction.
                 authorityHeldStop = false;
                 authorityMovedWhileHeld = false;
             }
+            driveLogical = logical;
+            driveHeld = true;
         }
 
         public PixeliveAtlasActor(PixeliveAtlasLibrary library, PixeliveTownActor pose, SpriteRenderer body)
