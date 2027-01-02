@@ -37,7 +37,7 @@ def fmt(p) -> str:
 
 
 LEAD_LIMIT = 0.36
-CORRECT_DEADBAND = 0.22
+CORRECT_DEADBAND = 0.34
 CORRECT_FRACTION = 0.10
 
 
@@ -66,6 +66,14 @@ class Town8Travel:
         self.held = False
         self.drive = (0.0, 0.0)
 
+    def set_drive(self, direction) -> None:
+        if direction == (0.0, 0.0):
+            self.release()
+            return
+        length = math.hypot(direction[0], direction[1]) or 1.0
+        self.drive = (direction[0] / length, direction[1] / length)
+        self.held = True
+
     def snapshot(self, logical, now: float) -> dict:
         before = self.presented
         leftover = dist(self.pending, (0.0, 0.0))
@@ -93,12 +101,8 @@ class Town8Travel:
             reanchored = True
             self.held = False
             self.drive = (0.0, 0.0)
-        elif moving:
-            length = math.hypot(delta[0], delta[1]) or 1.0
-            self.drive = (delta[0] / length, delta[1] / length)
-            self.held = True
-        # A zero snapshot does not release the key. Key release is separate.
-        # Replay paths that stop call release() when the commanded move ends.
+        # A snapshot does not press or release the key. Replay sets the drive
+        # from the commanded key, including before the first moving snapshot.
         if reanchored or not self.placed:
             self.presented = next_end
             self.placed = True
@@ -182,7 +186,7 @@ class Town8Travel:
 
 def build_path(intervals_ms, directions):
     logical = (0.0, 0.0)
-    snaps = [(0.0, logical, "spawn")]
+    snaps = [(0.0, logical, "spawn", (0.0, 0.0))]
     t = 0
     for gap, direction in zip(intervals_ms, directions):
         t += gap
@@ -191,13 +195,16 @@ def build_path(intervals_ms, directions):
             round4(logical[0] + direction[0] * step),
             round4(logical[1] + direction[1] * step),
         )
-        snaps.append((t / 1000.0, logical, "move" if direction != (0.0, 0.0) else "stall"))
+        snaps.append((t / 1000.0, logical, "move" if direction != (0.0, 0.0) else "stall", direction))
     return snaps
 
 
 def replay(name: str, snaps, settle_s: float):
     state = Town8Travel(snaps[0][1])
     state.snapshot(snaps[0][1], 0.0)
+    # The key goes down at the start of the path, before the first moving snapshot.
+    first_move = next((snap[3] for snap in snaps if snap[3] != (0.0, 0.0)), (0.0, 0.0))
+    state.set_drive(first_move)
     rows = []
     cum_logical = 0.0
     cum_present = 0.0
@@ -218,7 +225,11 @@ def replay(name: str, snaps, settle_s: float):
             cum_logical += dist(prev_logical_proj, proj)
             prev_logical_proj = proj
             event = snaps[snap_i][2]
-            if event == "stall":
+            # The snapshot reports the interval that just ended. The next key
+            # direction starts now, including a release before the stop snapshot.
+            if snap_i + 1 < len(snaps):
+                state.set_drive(snaps[snap_i + 1][3])
+            else:
                 state.release()
             # Snapshot itself does not move the body. A flush would already have
             # changed presented before this frame's tick; 3ba5eef does not.
@@ -282,6 +293,7 @@ def check_spawn_before_tick(summary) -> bool:
         before_tick = state.presented
         logical_after_spawn = state.logical
         state.snapshot(moved, 0.0)
+        state.set_drive((1.0, 0.0))
         start = state.presented
         logical_after_move = state.logical
         state.tick(0.001)
@@ -304,6 +316,7 @@ def check_spawn_before_tick(summary) -> bool:
     state = Town8Travel((2.0, 3.0))
     state.snapshot((2.0, 3.0), 0.0)
     state.snapshot((2.2, 3.0), 0.05)
+    state.set_drive((1.0, 0.0))
     state.tick(0.016)
     walking = state.presented
     state.snapshot((2.2, 3.0), 0.10)
@@ -413,6 +426,7 @@ def check_reanchor(summary) -> bool:
     state = Town8Travel((0.0, 0.0))
     state.snapshot((0.0, 0.0), 0.0)
     state.snapshot((0.2, 0.0), 0.050)
+    state.set_drive((1.0, 0.0))
     state.tick(0.016)
     before = state.presented
     info = state.snapshot((0.4, 0.0), 0.350)

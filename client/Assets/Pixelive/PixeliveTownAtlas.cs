@@ -225,7 +225,7 @@ namespace Pixelive
         private const float LeadLimit = 0.36f;
         // While a key is held, stay at walk speed inside this logical deadband.
         // One snapshot is about 0.2 logical units, so packet timing does not set speed.
-        private const float CorrectDeadband = 0.22f;
+        private const float CorrectDeadband = 0.34f;
         // Outside the deadband, correction may change this frame by at most this fraction.
         private const float CorrectFraction = 0.10f;
         // Town walk is 0.004 logical units per ms. A snapshot may also include a

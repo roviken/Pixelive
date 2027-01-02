@@ -20,6 +20,7 @@ HZ_FRAME = 1.0 / 60.0
 def run_interval(interval_ms: int, frames_s: float = 0.40):
     state = Town8Travel((0.0, 0.0))
     state.snapshot((0.0, 0.0), 0.0)
+    state.set_drive((1.0, 0.0))
     rows = []
     logical = (0.0, 0.0)
     interval = interval_ms / 1000.0
@@ -73,6 +74,7 @@ def same_frame_packets():
     state = Town8Travel((0.0, 0.0))
     state.snapshot((0.0, 0.0), 0.0)
     state.snapshot((0.2, 0.0), 0.050)
+    state.set_drive((1.0, 0.0))
     state.tick(HZ_FRAME)
     before = state.presented
     # Two packets in one presentation frame, second gap under 1 ms.
@@ -93,6 +95,7 @@ def long_gap():
     state = Town8Travel((0.0, 0.0))
     state.snapshot((0.0, 0.0), 0.0)
     state.snapshot((0.2, 0.0), 0.050)
+    state.set_drive((1.0, 0.0))
     t = 0.050
     while t < 0.050 + HZ_FRAME:
         state.tick(HZ_FRAME)

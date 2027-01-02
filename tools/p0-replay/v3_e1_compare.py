@@ -251,7 +251,7 @@ class PredictTravel:
             side = (error[0] - direction[0] * along_err, error[1] - direction[1] * along_err)
             mag = max(1.0, math.hypot(self.drive[0], self.drive[1]))
             deadband = dist(
-                project(self.drive[0] * 0.22 / mag, self.drive[1] * 0.22 / mag),
+                project(self.drive[0] * 0.34 / mag, self.drive[1] * 0.34 / mag),
                 (0.0, 0.0),
             )
             budget = walk_len * 0.10
@@ -882,7 +882,7 @@ def after_main() -> int:
     lines.append("这一段仍是离线模型，不是 Windows、WebGL 或 Unity 实测。")
     lines.append("按键方向取该段第一次非零权威位移的方向。按键从本段第 0 帧起保持。")
     lines.append("表现按 0.004 逻辑单位每毫秒步行。快照只更新权威目标和逻辑坐标，播放速度不使用到达间隔，也不使用位移除以间隔。")
-    lines.append("纠偏死区 0.22 逻辑单位，超出后每帧最多改变步长的 10%。超前超过 0.36 逻辑单位时停止前进，按键保持期间不反向。")
+    lines.append("纠偏死区 0.34 逻辑单位，超出后每帧最多改变步长的 10%。超前超过 0.36 逻辑单位时停止前进，按键保持期间不反向。")
     lines.append("CSV 没有包相对本帧 Tick 的先后。下面分别列出先快照后 Tick，以及先 Tick 后快照。")
     files = {
         "E1-720": (DATA / "jitter-v3-79db054-E1-1280x720.csv", 720),

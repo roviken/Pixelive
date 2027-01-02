@@ -1,0 +1,162 @@
+Win64 and WebGL V3 arrival replay
+This file is an offline recompute and replay. It is not a new Windows, WebGL, or Unity measurement.
+Windows runtime, WebGL runtime, and the device key retest were not run.
+F:/PixeliveJitter-8e95025/out-web-v3 and out-v3 were read only.
+
+Files under out-web-v3 whose names contain 79db054:
+  eval-webgl-79db054-E1-1080p.json
+  eval-webgl-79db054-E1-720p.json
+  webgl-79db054-1280x720-E1.webp
+  webgl-79db054-1280x720-record.log
+  webgl-79db054-1280x720-telemetry.log
+  webgl-79db054-1920x1080-telemetry.log
+  webgl-jitter-79db054-1280x720.csv
+  webgl-jitter-79db054-1920x1080.csv
+  webgl-summary-79db054-1280x720-record.json
+  webgl-summary-79db054-1280x720-telemetry.json
+  webgl-summary-79db054-1920x1080-telemetry.json
+Baseline files use tag 8e95025. Their CSV variantId is E1, and the eval file name says E0.
+Versions are separated by tag and file name. variantId alone does not identify the baseline.
+Logs contain JITTER_META tag and variant=E1 platform=WebGLPlayer. No package content hash was present.
+
+CSV columns used on both sides:
+  snapDeltaCount, snapIntervalMs, snapLdx, snapLdy, targetX, targetY, tMs, unscaledDtMs, dtMs
+There is no absolute authoritative x/y column. Each arrival applies that row's snapLdx/snapLdy.
+The start pose is the inverse projection of the first targetX/targetY.
+snapIntervalMs labels early packets below 45 ms and late packets above 55 ms.
+Playback does not use interval times a fixed speed, and it does not set speed from the arrival interval.
+The modified model walks at 0.004 logical units per ms while the key is held.
+Correction deadband is 0.34 logical units. Outside it, one frame may change by at most 10 percent of the walk step.
+Lead limit is 0.36 logical units. While the key stays held, presentation does not reverse.
+CSV does not record whether the packet landed before or after the frame tick. Both orders are listed.
+
+WebGL device CSV, recomputed with the existing acceptance evaluator
+-- WebGL 79db054 720p --
+file F:\PixeliveJitter-8e95025\out-web-v3\webgl-jitter-79db054-1280x720.csv
+columns (49): tag, variantId, caseId, mode, dir, actorKind, isSelf, frameIndex, tMs, dtMs, unscaledDtMs, snapSeq, snapDeltaCount, snapIntervalMs, snapLdx, snapLdy, targetX, targetY, rem, pendX, pendY, bodyX, bodyY, bodyDx, bodyDy, camSmoothX, camSmoothY, camX, camY, camDx, camDy, screenX, screenY, screenDx, screenDy, row, col, inputDownAtMs, firstMoveAtMs, inputLatencyMs, markerScreenX, markerScreenY, nameplateLabelCenterX, nameplateLabelCenterY, nameplateOffsetPx, nameplateDyPx, nameplateProjDriftPx, collided, obstacleId
+tag=['79db054'] variantId=['E1'] missing_authority_columns=[]
+open_W_3s: stalls=0 body_jumps_gt_1_35x=30 scr_rev=33 p50=1.971 max=3.038 eval_match=True lblDx=1.17
+  arrivals=64 interval_ms min/p50/max=32.00/50.00/67.00 disp min/p50/max=0.1809/0.2005/0.2220
+open_D_3s: stalls=0 body_jumps_gt_1_35x=22 scr_rev=42 p50=4.011 max=6.195 eval_match=True lblDx=1.17
+  arrivals=63 interval_ms min/p50/max=33.00/50.00/84.00 disp min/p50/max=0.1389/0.2001/0.2577
+input_latency_D_20: trim=0 n=20 p95=83.0 max=83.0
+input_latency_W_20: trim=0 n=20 p95=83.0 max=84.0
+all_input trim=0 n=44 p95=83.0 max=84.0
+-- WebGL 79db054 1080p --
+file F:\PixeliveJitter-8e95025\out-web-v3\webgl-jitter-79db054-1920x1080.csv
+columns (49): tag, variantId, caseId, mode, dir, actorKind, isSelf, frameIndex, tMs, dtMs, unscaledDtMs, snapSeq, snapDeltaCount, snapIntervalMs, snapLdx, snapLdy, targetX, targetY, rem, pendX, pendY, bodyX, bodyY, bodyDx, bodyDy, camSmoothX, camSmoothY, camX, camY, camDx, camDy, screenX, screenY, screenDx, screenDy, row, col, inputDownAtMs, firstMoveAtMs, inputLatencyMs, markerScreenX, markerScreenY, nameplateLabelCenterX, nameplateLabelCenterY, nameplateOffsetPx, nameplateDyPx, nameplateProjDriftPx, collided, obstacleId
+tag=['79db054'] variantId=['E1'] missing_authority_columns=[]
+open_W_3s: stalls=0 body_jumps_gt_1_35x=14 scr_rev=28 p50=2.97 max=4.736 eval_match=True lblDx=2.25
+  arrivals=64 interval_ms min/p50/max=31.00/50.00/67.00 disp min/p50/max=0.1283/0.2001/0.2950
+open_D_3s: stalls=0 body_jumps_gt_1_35x=29 scr_rev=37 p50=5.824 max=9.126 eval_match=True lblDx=2.26
+  arrivals=63 interval_ms min/p50/max=32.00/50.00/84.00 disp min/p50/max=0.1432/0.1998/0.2627
+input_latency_D_20: trim=0 n=20 p95=83.0 max=84.0
+input_latency_W_20: trim=0 n=20 p95=83.0 max=83.0
+all_input trim=0 n=44 p95=83.0 max=84.0
+-- WebGL 8e95025 baseline 720p --
+file F:\PixeliveJitter-8e95025\out-web-v3\webgl-jitter-8e95025-1280x720.csv
+columns (49): tag, variantId, caseId, mode, dir, actorKind, isSelf, frameIndex, tMs, dtMs, unscaledDtMs, snapSeq, snapDeltaCount, snapIntervalMs, snapLdx, snapLdy, targetX, targetY, rem, pendX, pendY, bodyX, bodyY, bodyDx, bodyDy, camSmoothX, camSmoothY, camX, camY, camDx, camDy, screenX, screenY, screenDx, screenDy, row, col, inputDownAtMs, firstMoveAtMs, inputLatencyMs, markerScreenX, markerScreenY, nameplateLabelCenterX, nameplateLabelCenterY, nameplateOffsetPx, nameplateDyPx, nameplateProjDriftPx, collided, obstacleId
+tag=['8e95025'] variantId=['E1'] missing_authority_columns=[]
+open_W_3s: stalls=14 body_jumps_gt_1_35x=16 scr_rev=39 p50=2.031 max=4.557 eval_match=True lblDx=1.17
+  arrivals=63 interval_ms min/p50/max=33.00/50.00/68.00 disp min/p50/max=0.1379/0.2000/0.2626
+open_D_3s: stalls=8 body_jumps_gt_1_35x=14 scr_rev=47 p50=4.045 max=9.344 eval_match=True lblDx=1.17
+  arrivals=63 interval_ms min/p50/max=32.00/50.00/68.00 disp min/p50/max=0.1264/0.2000/0.3242
+input_latency_D_20: trim=0 n=20 p95=67.0 max=67.0
+input_latency_W_20: trim=0 n=20 p95=83.0 max=83.0
+all_input trim=0 n=44 p95=83.0 max=83.0
+-- WebGL 8e95025 baseline 1080p --
+file F:\PixeliveJitter-8e95025\out-web-v3\webgl-jitter-8e95025-1920x1080.csv
+columns (49): tag, variantId, caseId, mode, dir, actorKind, isSelf, frameIndex, tMs, dtMs, unscaledDtMs, snapSeq, snapDeltaCount, snapIntervalMs, snapLdx, snapLdy, targetX, targetY, rem, pendX, pendY, bodyX, bodyY, bodyDx, bodyDy, camSmoothX, camSmoothY, camX, camY, camDx, camDy, screenX, screenY, screenDx, screenDy, row, col, inputDownAtMs, firstMoveAtMs, inputLatencyMs, markerScreenX, markerScreenY, nameplateLabelCenterX, nameplateLabelCenterY, nameplateOffsetPx, nameplateDyPx, nameplateProjDriftPx, collided, obstacleId
+tag=['8e95025'] variantId=['E1'] missing_authority_columns=[]
+open_W_3s: stalls=10 body_jumps_gt_1_35x=16 scr_rev=42 p50=3.034 max=6.464 eval_match=True lblDx=2.25
+  arrivals=64 interval_ms min/p50/max=32.00/50.00/84.00 disp min/p50/max=0.1335/0.2004/0.2731
+open_D_3s: stalls=20 body_jumps_gt_1_35x=20 scr_rev=50 p50=6.08 max=12.71 eval_match=True lblDx=2.25
+  arrivals=63 interval_ms min/p50/max=33.00/50.00/83.00 disp min/p50/max=0.1802/0.2005/0.2183
+input_latency_D_20: trim=0 n=20 p95=67.0 max=83.0
+input_latency_W_20: trim=0 n=20 p95=67.0 max=67.0
+all_input trim=0 n=44 p95=82.0 max=83.0
+720p hold-W body_jumps_gt_1_35x goes from baseline 16 to 79db054 30. eval JSON matches.
+1080p hold-D body_jumps_gt_1_35x goes from baseline 20 to 79db054 29. eval JSON matches.
+The same 1080p hold-D baseline body_stalls is also 20, and 79db054 body_stalls is 0. The 20 to 29 change is the jump count.
+79db054 input recompute uses trim 0. Both resolutions have 44 presses, P95 83.0 ms, max 84.0 ms.
+That 83 ms is the recorded 79db054 device result. It is not an offline result, and it was not retested on the modified client.
+Nametag gate stays 2.0 px. 1080p label offset remains about 2.25 px and is unconfirmed.
+
+Win64 device CSV, kept separate from the WebGL numbers
+-- Win64 79db054 720p --
+file F:\PixeliveJitter-8e95025\out-v3\jitter-v3-79db054-E1-1280x720.csv
+columns (49): tag, variantId, caseId, mode, dir, actorKind, isSelf, frameIndex, tMs, dtMs, unscaledDtMs, snapSeq, snapDeltaCount, snapIntervalMs, snapLdx, snapLdy, targetX, targetY, rem, pendX, pendY, bodyX, bodyY, bodyDx, bodyDy, camSmoothX, camSmoothY, camX, camY, camDx, camDy, screenX, screenY, screenDx, screenDy, row, col, inputDownAtMs, firstMoveAtMs, inputLatencyMs, markerScreenX, markerScreenY, nameplateLabelCenterX, nameplateLabelCenterY, nameplateOffsetPx, nameplateDyPx, nameplateProjDriftPx, collided, obstacleId
+tag=['79db054'] variantId=['E1'] missing_authority_columns=[]
+open_W_3s: stalls=0 body_jumps_gt_1_35x=26 scr_rev=33 p50=1.886 max=2.901 eval_match=True lblDx=1.17
+  arrivals=63 interval_ms min/p50/max=32.66/50.03/67.00 disp min/p50/max=0.1618/0.1877/0.2541
+open_D_3s: stalls=0 body_jumps_gt_1_35x=26 scr_rev=46 p50=3.763 max=6.118 eval_match=True lblDx=1.17
+  arrivals=63 interval_ms min/p50/max=29.64/50.06/83.24 disp min/p50/max=0.1776/0.1885/0.2506
+input_latency_D_20: trim=0 n=20 p95=83.63 max=84.44
+input_latency_W_20: trim=0 n=20 p95=83.38 max=86.11
+all_input trim=0 n=44 p95=83.63 max=86.11
+-- Win64 79db054 1080p --
+file F:\PixeliveJitter-8e95025\out-v3\jitter-v3-79db054-E1-1920x1080.csv
+columns (49): tag, variantId, caseId, mode, dir, actorKind, isSelf, frameIndex, tMs, dtMs, unscaledDtMs, snapSeq, snapDeltaCount, snapIntervalMs, snapLdx, snapLdy, targetX, targetY, rem, pendX, pendY, bodyX, bodyY, bodyDx, bodyDy, camSmoothX, camSmoothY, camX, camY, camDx, camDy, screenX, screenY, screenDx, screenDy, row, col, inputDownAtMs, firstMoveAtMs, inputLatencyMs, markerScreenX, markerScreenY, nameplateLabelCenterX, nameplateLabelCenterY, nameplateOffsetPx, nameplateDyPx, nameplateProjDriftPx, collided, obstacleId
+tag=['79db054'] variantId=['E1'] missing_authority_columns=[]
+open_W_3s: stalls=1 body_jumps_gt_1_35x=12 scr_rev=52 p50=2.842 max=5.248 eval_match=True lblDx=2.25
+  arrivals=63 interval_ms min/p50/max=34.20/50.02/79.37 disp min/p50/max=0.1520/0.1878/0.2619
+open_D_3s: stalls=0 body_jumps_gt_1_35x=22 scr_rev=43 p50=5.67 max=8.602 eval_match=True lblDx=2.25
+  arrivals=63 interval_ms min/p50/max=31.76/50.03/83.59 disp min/p50/max=0.1593/0.1885/0.2559
+input_latency_D_20: trim=0 n=20 p95=83.62 max=83.97
+input_latency_W_20: trim=0 n=20 p95=83.46 max=83.58
+all_input trim=0 n=44 p95=83.59 max=83.97
+
+Offline replay of the same hold routes
+before_79db054 plays each authoritative displacement over the CSV arrival interval.
+after holds the key from frame 0 and walks at the stable speed. Snapshot arrival only corrects within the bound.
+speed_vs_walk divides each projected frame step by unscaledDtMs and by the held-key walk speed.
+early, mid, and late p50 values are projected presentation units per second during that arrival interval.
+
+Win64 arrivals
+-- Win64 720p --
+open_W_3s before_79db054: stalls=0 jumps=26 scr_rev=28 p50px=1.885 maxpx=2.929 speed_vs_walk min=0.809 p10=0.921 p50=0.937 p90=1.367 max=1.457 early n=13 p50=1.72853 mid n=36 p50=1.31986 late n=14 p50=1.31619 corr_interval_speed=-0.785 off_walk_frames=192 max_speed_delta=1.0000 over_10pct=39
+open_W_3s after_snap_then_tick: stalls=0 jumps=0 scr_rev=0 p50px=2.011 maxpx=2.270 speed_vs_walk min=1.000 p10=1.000 p50=1.000 p90=1.000 max=1.000 early n=13 p50=1.41421 mid n=36 p50=1.41421 late n=14 p50=1.41421 corr_interval_speed=None off_walk_frames=0 max_speed_delta=0.0000 over_10pct=0 lead_stops=0 max_lead_proj=0.07856 first_move_frame=0 first_move_tMs=13.03
+open_W_3s after_tick_then_snap: stalls=0 jumps=0 scr_rev=0 p50px=2.011 maxpx=2.270 speed_vs_walk min=0.900 p10=1.000 p50=1.000 p90=1.000 max=1.000 early n=13 p50=1.41421 mid n=36 p50=1.41421 late n=14 p50=1.41421 corr_interval_speed=-0.089 off_walk_frames=4 max_speed_delta=0.1000 over_10pct=0 lead_stops=0 max_lead_proj=0.09953 first_move_frame=0 first_move_tMs=13.03
+open_D_3s before_79db054: stalls=0 jumps=26 scr_rev=46 p50px=3.763 maxpx=6.333 speed_vs_walk min=0.852 p10=0.912 p50=0.936 p90=1.353 max=1.575 early n=14 p50=3.48643 mid n=35 p50=2.65695 late n=14 p50=2.61644 corr_interval_speed=-0.83 off_walk_frames=192 max_speed_delta=1.0000 over_10pct=42
+open_D_3s after_snap_then_tick: stalls=0 jumps=0 scr_rev=0 p50px=4.022 maxpx=4.022 speed_vs_walk min=1.000 p10=1.000 p50=1.000 p90=1.000 max=1.000 early n=14 p50=2.82843 mid n=35 p50=2.82843 late n=14 p50=2.82843 corr_interval_speed=0.125 off_walk_frames=0 max_speed_delta=0.0000 over_10pct=0 lead_stops=0 max_lead_proj=0.14673 first_move_frame=0 first_move_tMs=17.18
+open_D_3s after_tick_then_snap: stalls=0 jumps=0 scr_rev=0 p50px=4.022 maxpx=4.022 speed_vs_walk min=0.988 p10=1.000 p50=1.000 p90=1.000 max=1.000 early n=14 p50=2.82843 mid n=35 p50=2.82843 late n=14 p50=2.82843 corr_interval_speed=0.005 off_walk_frames=1 max_speed_delta=0.0123 over_10pct=0 lead_stops=0 max_lead_proj=0.19386 first_move_frame=0 first_move_tMs=17.18
+-- Win64 1080p --
+open_W_3s before_79db054: stalls=0 jumps=9 scr_rev=41 p50px=2.848 maxpx=5.012 speed_vs_walk min=0.031 p10=0.873 p50=0.944 p90=1.234 max=1.373 early n=2 p50=1.73614 mid n=58 p50=1.32976 late n=3 p50=1.33527 corr_interval_speed=-0.214 off_walk_frames=190 max_speed_delta=1.0000 over_10pct=67
+open_W_3s after_snap_then_tick: stalls=0 jumps=0 scr_rev=0 p50px=3.017 maxpx=4.010 speed_vs_walk min=0.900 p10=1.000 p50=1.000 p90=1.000 max=1.000 early n=2 p50=1.41421 mid n=58 p50=1.41421 late n=3 p50=1.41421 corr_interval_speed=0.009 off_walk_frames=1 max_speed_delta=0.1000 over_10pct=0 lead_stops=0 max_lead_proj=0.10796 first_move_frame=0 first_move_tMs=12.96
+open_W_3s after_tick_then_snap: stalls=0 jumps=0 scr_rev=2 p50px=3.017 maxpx=4.010 speed_vs_walk min=0.900 p10=1.000 p50=1.000 p90=1.000 max=1.000 early n=2 p50=1.41421 mid n=58 p50=1.41421 late n=3 p50=1.41421 corr_interval_speed=0.037 off_walk_frames=10 max_speed_delta=0.1000 over_10pct=0 lead_stops=0 max_lead_proj=0.12021 first_move_frame=0 first_move_tMs=12.96
+open_D_3s before_79db054: stalls=0 jumps=22 scr_rev=48 p50px=5.657 maxpx=8.862 speed_vs_walk min=0.796 p10=0.900 p50=0.938 p90=1.333 max=1.469 early n=13 p50=3.28280 mid n=37 p50=2.65549 late n=13 p50=2.63272 corr_interval_speed=-0.676 off_walk_frames=188 max_speed_delta=1.0000 over_10pct=52
+open_D_3s after_snap_then_tick: stalls=0 jumps=0 scr_rev=0 p50px=6.033 maxpx=6.033 speed_vs_walk min=1.000 p10=1.000 p50=1.000 p90=1.000 max=1.000 early n=13 p50=2.82843 mid n=37 p50=2.82843 late n=13 p50=2.82843 corr_interval_speed=-0.003 off_walk_frames=0 max_speed_delta=0.0000 over_10pct=0 lead_stops=0 max_lead_proj=0.16758 first_move_frame=0 first_move_tMs=17.27
+open_D_3s after_tick_then_snap: stalls=0 jumps=0 scr_rev=1 p50px=6.033 maxpx=6.033 speed_vs_walk min=0.900 p10=1.000 p50=1.000 p90=1.000 max=1.000 early n=13 p50=2.82843 mid n=37 p50=2.82843 late n=13 p50=2.82843 corr_interval_speed=0.177 off_walk_frames=5 max_speed_delta=0.1000 over_10pct=0 lead_stops=0 max_lead_proj=0.21098 first_move_frame=0 first_move_tMs=17.27
+
+WebGL arrivals
+-- WebGL 720p --
+open_W_3s before_79db054: stalls=0 jumps=30 scr_rev=35 p50px=1.978 maxpx=3.040 speed_vs_walk min=0.766 p10=0.774 p50=0.994 p90=1.428 max=1.482 early n=17 p50=1.64222 mid n=31 p50=1.40900 late n=16 p50=1.10224 corr_interval_speed=-0.861 off_walk_frames=163 max_speed_delta=1.0000 over_10pct=96
+open_W_3s after_snap_then_tick: stalls=0 jumps=0 scr_rev=11 p50px=2.052 maxpx=2.172 speed_vs_walk min=1.000 p10=1.000 p50=1.000 p90=1.000 max=1.000 early n=17 p50=1.41421 mid n=31 p50=1.41421 late n=16 p50=1.41421 corr_interval_speed=None off_walk_frames=0 max_speed_delta=0.0000 over_10pct=0 lead_stops=0 max_lead_proj=0.02555 first_move_frame=0 first_move_tMs=15.0
+open_W_3s after_tick_then_snap: stalls=0 jumps=0 scr_rev=11 p50px=2.052 maxpx=2.172 speed_vs_walk min=1.000 p10=1.000 p50=1.000 p90=1.000 max=1.000 early n=17 p50=1.41421 mid n=31 p50=1.41421 late n=16 p50=1.41421 corr_interval_speed=None off_walk_frames=0 max_speed_delta=0.0000 over_10pct=0 lead_stops=0 max_lead_proj=0.04959 first_move_frame=0 first_move_tMs=15.0
+open_D_3s before_79db054: stalls=1 jumps=22 scr_rev=42 p50px=4.008 maxpx=6.038 speed_vs_walk min=0.000 p10=0.772 p50=0.997 p90=1.427 max=1.503 early n=13 p50=3.32938 mid n=36 p50=2.82748 late n=14 p50=2.18955 corr_interval_speed=-0.738 off_walk_frames=150 max_speed_delta=1.0000 over_10pct=84
+open_D_3s after_snap_then_tick: stalls=0 jumps=0 scr_rev=33 p50px=4.103 maxpx=4.344 speed_vs_walk min=1.000 p10=1.000 p50=1.000 p90=1.000 max=1.000 early n=13 p50=2.82843 mid n=36 p50=2.82843 late n=14 p50=2.82843 corr_interval_speed=0.185 off_walk_frames=0 max_speed_delta=0.0000 over_10pct=0 lead_stops=0 max_lead_proj=0.17952 first_move_frame=0 first_move_tMs=17.0
+open_D_3s after_tick_then_snap: stalls=0 jumps=0 scr_rev=34 p50px=4.103 maxpx=4.344 speed_vs_walk min=0.900 p10=1.000 p50=1.000 p90=1.000 max=1.000 early n=13 p50=2.82843 mid n=36 p50=2.82843 late n=14 p50=2.82843 corr_interval_speed=0.143 off_walk_frames=2 max_speed_delta=0.1000 over_10pct=0 lead_stops=0 max_lead_proj=0.22308 first_move_frame=0 first_move_tMs=17.0
+-- WebGL 1080p --
+open_W_3s before_79db054: stalls=0 jumps=13 scr_rev=27 p50px=2.972 maxpx=4.509 speed_vs_walk min=0.782 p10=0.812 p50=0.989 p90=1.272 max=1.465 early n=15 p50=1.65122 mid n=34 p50=1.40536 late n=15 p50=1.15615 corr_interval_speed=-0.681 off_walk_frames=180 max_speed_delta=1.0000 over_10pct=87
+open_W_3s after_snap_then_tick: stalls=0 jumps=0 scr_rev=22 p50px=3.077 maxpx=3.439 speed_vs_walk min=1.000 p10=1.000 p50=1.000 p90=1.000 max=1.000 early n=15 p50=1.41421 mid n=34 p50=1.41421 late n=15 p50=1.41421 corr_interval_speed=None off_walk_frames=0 max_speed_delta=0.0000 over_10pct=0 lead_stops=0 max_lead_proj=0.05356 first_move_frame=0 first_move_tMs=15.0
+open_W_3s after_tick_then_snap: stalls=0 jumps=0 scr_rev=22 p50px=3.077 maxpx=3.439 speed_vs_walk min=1.000 p10=1.000 p50=1.000 p90=1.000 max=1.000 early n=15 p50=1.41421 mid n=34 p50=1.41421 late n=15 p50=1.41421 corr_interval_speed=None off_walk_frames=0 max_speed_delta=0.0000 over_10pct=0 lead_stops=0 max_lead_proj=0.07336 first_move_frame=0 first_move_tMs=15.0
+open_D_3s before_79db054: stalls=0 jumps=26 scr_rev=36 p50px=5.855 maxpx=9.275 speed_vs_walk min=0.762 p10=0.793 p50=0.977 p90=1.384 max=1.507 early n=18 p50=3.18341 mid n=27 p50=2.80155 late n=18 p50=2.25821 corr_interval_speed=-0.73 off_walk_frames=189 max_speed_delta=1.0000 over_10pct=112
+open_D_3s after_snap_then_tick: stalls=0 jumps=0 scr_rev=42 p50px=6.155 maxpx=6.517 speed_vs_walk min=1.000 p10=1.000 p50=1.000 p90=1.000 max=1.000 early n=18 p50=2.82843 mid n=27 p50=2.82843 late n=18 p50=2.82843 corr_interval_speed=0.084 off_walk_frames=0 max_speed_delta=0.0000 over_10pct=0 lead_stops=0 max_lead_proj=0.18535 first_move_frame=0 first_move_tMs=17.0
+open_D_3s after_tick_then_snap: stalls=0 jumps=0 scr_rev=52 p50px=6.155 maxpx=6.517 speed_vs_walk min=0.900 p10=1.000 p50=1.000 p90=1.000 max=1.000 early n=18 p50=2.82843 mid n=27 p50=2.82843 late n=18 p50=2.82843 corr_interval_speed=0.184 off_walk_frames=5 max_speed_delta=0.1000 over_10pct=0 lead_stops=0 max_lead_proj=0.22274 first_move_frame=0 first_move_tMs=17.0
+
+On these recorded arrivals, the modified replay keeps early, mid, and late interval speed at the same walk speed.
+The previous interval playback is faster on early packets and slower on late packets.
+Some arrival frames slow by at most the 10 percent correction bound. No modified frame exceeded that bound.
+Body walk speed stayed constant on those frames. Remaining screen-reversal counts were not treated as a speed result.
+
+Synthetic offline checks, 1 ms frames, after the same prediction rules
+python tools/p0-replay/run.py passed.
+alternate-straight-3s cumulative logical and presentation distance are both 6.708204. Walk frame step stays 0.002236.
+60 Hz steps for 33, 50, and 67 ms are constant at 0.037268. The earlier 0.055902 / 0.018634 alternation is gone.
+The 60 Hz window is 0.4 s and ends while prediction is ahead of the last snapshot, so that open window is not a finished-path conservation check.
+stall-mid-travel releases at the start of the stop interval, t=67 ms, and presentation stops on that frame. The stop snapshot arrives at t=100 ms.
+reverse-mid-travel changes direction at t=67 ms and presentation starts moving backward on that frame.
+Prediction moves on frame 0, before the first moving snapshot. Snapshot arrival does not jump the body.
+late-straight still pauses after the 0.36 lead limit when a synthetic gap is 120 ms or 150 ms. The recorded hold routes above did not hit that pause.
+Remote characters still use the existing snapshot buffer. Server collision authority is unchanged.
+Offline first-move time is not device key P95. The modified client has not been measured on Windows, WebGL, or a device key retest.
