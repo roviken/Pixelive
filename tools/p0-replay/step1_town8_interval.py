@@ -80,6 +80,7 @@ class Town8Travel:
         self.drive = (0.0, 0.0)
         self.held = False
         self.authority_held_stop = False
+        self.gait = 0.0
 
     def begin_room_reentry(self) -> None:
         self.reenter = True
@@ -133,6 +134,8 @@ class Town8Travel:
             self.presented = next_end
             self.placed = True
         self.logical = logical
+        # Snapshots before the next tick must not leave an uncapped residual.
+        self.presented = cap_residual(self.presented, self.logical)
         return {
             "moving": moving,
             "leftover": leftover,
@@ -197,13 +200,26 @@ class Town8Travel:
                 nxt = (nxt[0] - direction[0] * (ahead_after - lead), nxt[1] - direction[1] * (ahead_after - lead))
             if (nxt[0] - pos[0]) * direction[0] + (nxt[1] - pos[1]) * direction[1] < 0.0:
                 nxt = pos
+        # Presentation resolve only. Logical authority is unchanged.
+        nxt = project(*keep_standable(unproject(*nxt)))
+        if self.held and not self.authority_held_stop and walk_len > 1e-9:
+            lead = dist(project(self.drive[0] * LEAD_LIMIT / mag, self.drive[1] * LEAD_LIMIT / mag), (0.0, 0.0))
+            ahead_after = (nxt[0] - self.target[0]) * direction[0] + (nxt[1] - self.target[1]) * direction[1]
+            if ahead_after > lead:
+                nxt = (nxt[0] - direction[0] * (ahead_after - lead), nxt[1] - direction[1] * (ahead_after - lead))
+            if (nxt[0] - pos[0]) * direction[0] + (nxt[1] - pos[1]) * direction[1] < 0.0:
+                nxt = pos
+            nxt = project(*keep_standable(unproject(*nxt)))
         travel = (nxt[0] - pos[0], nxt[1] - pos[1])
         self.walk_distance += dist(travel, (0.0, 0.0))
-        self.presented = nxt
+        if self.held and not self.authority_held_stop and walk_len > 1e-9:
+            walked = (nxt[0] - pos[0]) * direction[0] + (nxt[1] - pos[1]) * direction[1]
+            self.gait += max(0.0, min(walk_len, walked))
+        self.presented = cap_residual(nxt, self.logical)
 
 
 def build_path(intervals_ms, directions):
-    logical = (0.0, 0.0)
+    logical = (2.0, -12.0)
     snaps = [(0.0, logical, "spawn", (0.0, 0.0))]
     t = 0
     for gap, direction in zip(intervals_ms, directions):
@@ -303,7 +319,7 @@ def write_csv(path: Path, rows) -> None:
 def check_spawn_before_tick(summary) -> bool:
     ok = True
     for name, spawn, moved in (
-        ("two-packets-before-tick-origin", (0.0, 0.0), (0.2, 0.0)),
+        ("two-packets-before-tick-origin", (2.0, -12.0), (2.2, -12.0)),
         ("two-packets-before-tick-nonzero", (2.0, 3.0), (2.2, 3.0)),
     ):
         state = Town8Travel(spawn)
@@ -389,16 +405,16 @@ def metrics(rows) -> dict:
 
 def check_reanchor(summary) -> bool:
     ok = True
-    state = Town8Travel((0.0, 0.0))
-    state.snapshot((0.0, 0.0), 0.0)
+    state = Town8Travel((2.0, -12.0))
+    state.snapshot((2.0, -12.0), 0.0)
     state.tick(0.016)
     walked = state.walk_distance
-    info = state.snapshot((4.0, 0.0), 0.050)
-    snapped = dist(state.presented, project(4.0, 0.0)) <= 0.0005
+    info = state.snapshot((6.0, -12.0), 0.050)
+    snapped = dist(state.presented, project(6.0, -12.0)) <= 0.0005
     queue_clear = state.remaining <= 0 and len(state.queue) == 0
     jump_not_walked = abs(state.walk_distance - walked) <= 1e-9
     state.tick(0.016)
-    stayed = dist(state.presented, project(4.0, 0.0)) <= 0.0005
+    stayed = dist(state.presented, project(6.0, -12.0)) <= 0.0005
     summary.append(
         f"teleport: reanchored={info['reanchored']} snapped={snapped} queue_clear={queue_clear} "
         f"jump_not_walked={jump_not_walked} stayed={stayed} present={fmt(state.presented)} "
@@ -407,25 +423,25 @@ def check_reanchor(summary) -> bool:
     if not (info["reanchored"] and snapped and queue_clear and jump_not_walked and stayed):
         ok = False
 
-    state = Town8Travel((0.0, 0.0))
-    state.snapshot((0.0, 0.0), 0.0)
-    state.snapshot((0.2, 0.0), 0.050)
+    state = Town8Travel((2.0, -12.0))
+    state.snapshot((2.0, -12.0), 0.0)
+    state.snapshot((2.2, -12.0), 0.050)
     state.tick(0.010)
     walked = state.walk_distance
-    info = state.snapshot((4.0, 0.0), 0.100)
+    info = state.snapshot((6.0, -12.0), 0.100)
     summary.append(
         f"teleport-while-queued: reanchored={info['reanchored']} present={fmt(state.presented)} "
         f"queue={len(state.queue)} remaining={state.remaining:.3f} "
         f"jump_not_walked={abs(state.walk_distance - walked) <= 1e-9}"
     )
-    if not info["reanchored"] or dist(state.presented, project(4.0, 0.0)) > 0.0005 or state.queue or state.remaining > 0:
+    if not info["reanchored"] or dist(state.presented, project(6.0, -12.0)) > 0.0005 or state.queue or state.remaining > 0:
         ok = False
     if abs(state.walk_distance - walked) > 1e-9:
         ok = False
 
-    state = Town8Travel((0.0, 0.0))
-    state.snapshot((0.0, 0.0), 0.0)
-    state.snapshot((0.2, 0.0), 0.050)
+    state = Town8Travel((2.0, -12.0))
+    state.snapshot((2.0, -12.0), 0.0)
+    state.snapshot((2.2, -12.0), 0.050)
     state.tick(0.010)
     state.begin_room_reentry()
     walked = state.walk_distance
@@ -441,13 +457,13 @@ def check_reanchor(summary) -> bool:
     if abs(state.walk_distance - walked) > 1e-9:
         ok = False
 
-    state = Town8Travel((0.0, 0.0))
-    state.snapshot((0.0, 0.0), 0.0)
-    state.snapshot((0.2, 0.0), 0.050)
+    state = Town8Travel((2.0, -12.0))
+    state.snapshot((2.0, -12.0), 0.0)
+    state.snapshot((2.2, -12.0), 0.050)
     state.set_drive((1.0, 0.0))
     state.tick(0.016)
     before = state.presented
-    info = state.snapshot((0.4, 0.0), 0.350)
+    info = state.snapshot((2.4, -12.0), 0.350)
     summary.append(
         f"long-gap-300ms: reanchored={info['reanchored']} snapped={dist(before, state.presented) > 0.01} "
         f"present={fmt(state.presented)}"
@@ -461,6 +477,79 @@ def logical_lead(state) -> float:
     here = unproject(*state.presented)
     mag = max(1.0, math.hypot(state.drive[0], state.drive[1]))
     return ((here[0] - state.logical[0]) * state.drive[0] + (here[1] - state.logical[1]) * state.drive[1]) / mag
+
+
+CIRCLES = ((0.0, 0.0, 1.25), (10.0, 14.0, 0.4), (14.0, 10.0, 0.4))
+RECTS = (
+    (-12.0, -8.0, -4.0, 0.0),
+    (-8.0, -5.0, 4.0, 6.0),
+    (-5.0, 0.0, 8.0, 12.0),
+    (8.0, 12.0, -4.0, 0.0),
+    (-4.0, 0.0, -12.0, -8.0),
+)
+PLAYER_RADIUS = 0.35
+CENTER_BOUND = 15.65
+
+
+def keep_standable(logical):
+    px = max(-CENTER_BOUND, min(CENTER_BOUND, logical[0]))
+    py = max(-CENTER_BOUND, min(CENTER_BOUND, logical[1]))
+    for _ in range(3):
+        px = max(-CENTER_BOUND, min(CENTER_BOUND, px))
+        py = max(-CENTER_BOUND, min(CENTER_BOUND, py))
+        for cx, cy, radius in CIRCLES:
+            dx, dy = px - cx, py - cy
+            dist_now = math.hypot(dx, dy)
+            min_dist = radius + PLAYER_RADIUS
+            if dist_now < min_dist:
+                if dist_now == 0.0:
+                    px, py = cx + min_dist, cy
+                else:
+                    px = cx + dx * min_dist / dist_now
+                    py = cy + dy * min_dist / dist_now
+        for min_x, max_x, min_y, max_y in RECTS:
+            nearest_x = min(max(px, min_x), max_x)
+            nearest_y = min(max(py, min_y), max_y)
+            dx, dy = px - nearest_x, py - nearest_y
+            dist_sq = dx * dx + dy * dy
+            if dist_sq == 0.0:
+                pens = (px - min_x, max_x - px, py - min_y, max_y - py)
+                min_pen = min(pens)
+                if min_pen == pens[0]:
+                    px = min_x - PLAYER_RADIUS
+                elif min_pen == pens[1]:
+                    px = max_x + PLAYER_RADIUS
+                elif min_pen == pens[2]:
+                    py = min_y - PLAYER_RADIUS
+                else:
+                    py = max_y + PLAYER_RADIUS
+            elif dist_sq < PLAYER_RADIUS * PLAYER_RADIUS:
+                dist_now = math.sqrt(dist_sq)
+                px = nearest_x + dx * PLAYER_RADIUS / dist_now
+                py = nearest_y + dy * PLAYER_RADIUS / dist_now
+    return (
+        max(-CENTER_BOUND, min(CENTER_BOUND, px)),
+        max(-CENTER_BOUND, min(CENTER_BOUND, py)),
+    )
+
+
+def cap_residual(presented, logical):
+    here = unproject(*presented)
+    dx, dy = here[0] - logical[0], here[1] - logical[1]
+    gap = math.hypot(dx, dy)
+    if gap <= LEAD_LIMIT:
+        return presented
+    scale = LEAD_LIMIT / gap
+    capped = (logical[0] + dx * scale, logical[1] + dy * scale)
+    return project(*keep_standable(capped))
+
+
+def step_authority(pos, drive, dt_ms):
+    if drive == (0.0, 0.0) or dt_ms <= 0.0:
+        return pos
+    mag = max(1.0, math.hypot(drive[0], drive[1]))
+    dist_step = dt_ms * SPEED / mag
+    return keep_standable((pos[0] + drive[0] * dist_step, pos[1] + drive[1] * dist_step))
 
 
 def blocked(logical) -> str:
@@ -477,8 +566,8 @@ def blocked(logical) -> str:
 def check_prediction_bounds(summary) -> bool:
     ok = True
     for dt in (1.0 / 60.0, 0.033, 0.050, 0.067):
-        state = Town8Travel((0.0, 0.0))
-        state.snapshot((0.0, 0.0), 0.0)
+        state = Town8Travel((2.0, -12.0))
+        state.snapshot((2.0, -12.0), 0.0)
         state.set_drive((1.0, 0.0))
         max_lead = 0.0
         for _ in range(30):
@@ -489,8 +578,8 @@ def check_prediction_bounds(summary) -> bool:
             ok = False
 
     for name, drive in (("W", (1.0, 1.0)), ("D", (1.0, -1.0)), ("east", (1.0, 0.0))):
-        state = Town8Travel((0.0, 0.0))
-        state.snapshot((0.0, 0.0), 0.0)
+        state = Town8Travel((2.0, -12.0))
+        state.snapshot((2.0, -12.0), 0.0)
         state.set_drive(drive)
         for _ in range(8):
             state.tick(0.016)
@@ -508,40 +597,93 @@ def check_prediction_bounds(summary) -> bool:
         if not follows:
             ok = False
 
-    # Authority stops at the cabin south face and the tree, key stays held.
-    for name, start, drive, axis, stop in (
-        ("cabin", (-10.0, -5.2), (0.0, 1.0), 1, -4.35),
-        ("tree", (-2.2, 0.0), (1.0, 0.0), 0, -1.6),
-    ):
-        state = Town8Travel(start)
-        state.snapshot(start, 0.0)
-        state.set_drive(drive)
-        logical = start
-        entered = ""
-        t = 0.0
-        while t < 0.80:
-            mag = max(1.0, math.hypot(drive[0], drive[1]))
-            step = SPEED * 0.016 * 1000.0 / mag
-            cand = [logical[0] + drive[0] * step, logical[1] + drive[1] * step]
-            if cand[axis] > stop:
-                cand[axis] = stop
-            logical = (cand[0], cand[1])
-            state.snapshot(logical, t)
-            state.tick(0.016)
-            hit = blocked(unproject(*state.presented))
-            if hit and not entered:
-                entered = hit
-            t += 0.016
-        body = unproject(*state.presented)
-        stayed_out = blocked(body) == ""
-        summary.append(
-            f"wall-{name}: entered={entered or 'none'} final_body=({body[0]:.4f},{body[1]:.4f}) "
-            f"authority=({logical[0]:.4f},{logical[1]:.4f}) stayed_out={stayed_out}"
-        )
-        # A lead of one snapshot can still cross before the stop snapshot.
-        # After authority has stopped, presentation must return and stay out.
-        if not stayed_out:
-            ok = False
+    # Authority stops at the cabin south face and the tree.
+    # Every presentation frame must stay standable, including before the stop snapshot.
+    wall_cases = (
+        ("cabin-hold", (-10.0, -5.2), (0.0, 1.0), None, None),
+        ("cabin-graze", (-7.72, -5.05), (0.0, 1.0), None, None),
+        ("cabin-release", (-10.0, -5.2), (0.0, 1.0), 0.55, None),
+        ("cabin-reverse", (-10.0, -5.2), (0.0, 1.0), None, (0.55, (0.0, -1.0))),
+        ("tree-hold", (-2.2, 0.0), (1.0, 0.0), None, None),
+        ("tree-graze", (-2.05, -0.85), (1.0, 0.0), None, None),
+        ("tree-release", (-2.2, 0.0), (1.0, 0.0), 0.55, None),
+        ("tree-reverse", (-2.2, 0.0), (1.0, 0.0), None, (0.55, (-1.0, 0.0))),
+    )
+    for dt in (1.0 / 60.0, 0.033, 0.050, 0.067):
+        for name, start, drive, release_at, reverse in wall_cases:
+            state = Town8Travel(start)
+            state.snapshot(start, 0.0)
+            state.set_drive(drive)
+            logical = start
+            unstandable = 0
+            max_lead = 0.0
+            gait_inside = 0.0
+            gait_blocked = 0.0
+            crossed = 0
+            t = 0.0
+            next_snap = 0.05
+            while t < 1.20 - 1e-12:
+                if release_at is not None and t + 1e-12 >= release_at:
+                    state.release()
+                    drive_now = (0.0, 0.0)
+                elif reverse is not None and t + 1e-12 >= reverse[0]:
+                    state.set_drive(reverse[1])
+                    drive_now = reverse[1]
+                else:
+                    drive_now = drive if state.held else (0.0, 0.0)
+                while next_snap <= t + 1e-12:
+                    logical = step_authority(logical, drive_now, 50.0)
+                    state.snapshot(logical, next_snap)
+                    next_snap = round(next_snap + 0.05, 6)
+                before_gait = state.gait
+                before_body = unproject(*state.presented)
+                state.tick(dt)
+                body = unproject(*state.presented)
+                gait_step = state.gait - before_gait
+                if blocked(body):
+                    unstandable += 1
+                    gait_inside += gait_step
+                # Straight holds: gait after the body is already on the stop is
+                # blocked walking, not travel up to the stop.
+                if name.endswith("-hold") and state.held:
+                    if name.startswith("cabin") and before_body[1] >= -4.35 - 1e-4 and gait_step > 1e-6:
+                        gait_blocked += gait_step
+                    if name.startswith("tree") and before_body[0] >= -1.6 - 1e-4 and gait_step > 1e-6:
+                        gait_blocked += gait_step
+                    if name.startswith("cabin") and body[1] > -4.35 + 1e-4:
+                        crossed += 1
+                    if name.startswith("tree") and body[0] > -1.6 + 1e-4:
+                        crossed += 1
+                if state.held:
+                    mag = max(1.0, math.hypot(state.drive[0], state.drive[1]))
+                    lead = ((body[0] - state.logical[0]) * state.drive[0] + (body[1] - state.logical[1]) * state.drive[1]) / mag
+                    max_lead = max(max_lead, lead)
+                t = round(t + dt, 6)
+            body = unproject(*state.presented)
+            stayed_out = blocked(body) == "" and unstandable == 0 and crossed == 0
+            summary.append(
+                f"wall-{name} dt={dt:.5f}: unstandable_frames={unstandable} crossed={crossed} "
+                f"final_body=({body[0]:.4f},{body[1]:.4f}) authority=({logical[0]:.4f},{logical[1]:.4f}) "
+                f"max_lead={max_lead:.4f} gait_inside={gait_inside:.6f} gait_blocked={gait_blocked:.6f} stayed_out={stayed_out}"
+            )
+            if not stayed_out or max_lead > LEAD_LIMIT + 1e-4 or gait_inside > 1e-9 or gait_blocked > 1e-6:
+                ok = False
+
+    # Ten move snapshots before the first tick. Residual must stay within 0.36 logical.
+    state = Town8Travel((2.0, -12.0))
+    state.snapshot((2.0, -12.0), 0.0)
+    state.set_drive((1.0, 0.0))
+    logical = (2.0, -12.0)
+    for i in range(1, 11):
+        logical = (round4(logical[0] + 0.2), -12.0)
+        state.snapshot(logical, i * 0.05)
+    residual = dist(unproject(*state.presented), state.logical)
+    summary.append(
+        f"backlog-before-tick: logical_residual={residual:.6f} cap={LEAD_LIMIT:.2f} "
+        f"within={residual <= LEAD_LIMIT + 1e-4} body=({unproject(*state.presented)[0]:.4f},{unproject(*state.presented)[1]:.4f})"
+    )
+    if residual > LEAD_LIMIT + 1e-4:
+        ok = False
     return ok
 
 

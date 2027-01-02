@@ -397,6 +397,9 @@ namespace Pixelive
             }
             body.enabled = false;
             root.SetActive(true);
+            // Self snapshots can arrive before the next presentation tick.
+            // Keep the drawn body within the lead limit of this authority point.
+            if (selfPredict) CapPresentationResidual();
             return true;
         }
 
@@ -458,6 +461,18 @@ namespace Pixelive
                 if (aheadAfter > leadProj) next -= dir * (aheadAfter - leadProj);
                 if (Vector3.Dot(next - pos, dir) < 0f) next = pos;
             }
+            // Presentation only. Logical authority stays the snapshot position.
+            // The drawn body is resolved onto a standable point so it cannot
+            // cross the authority stop and enter an obstacle.
+            next = KeepStandable(next);
+            if (driveHeld && !authorityHeldStop && walkLen > 0.0000001f)
+            {
+                float leadProj = plaza.Project(driveLogical * (LeadLimit / Mathf.Max(1f, driveLogical.magnitude))).magnitude;
+                float aheadAfter = Vector3.Dot(next - target, dir);
+                if (aheadAfter > leadProj) next -= dir * (aheadAfter - leadProj);
+                if (Vector3.Dot(next - pos, dir) < 0f) next = pos;
+                next = KeepStandable(next);
+            }
             // Gait follows the walked projection only. Correction and settle
             // move the body, and they do not advance the walk cycle.
             float walked = 0f;
@@ -470,6 +485,100 @@ namespace Pixelive
             if (walked > 0.0000001f) motion.Snapshot(dir * walked, true, cycle);
             else motion.Snapshot(Vector3.zero, false, cycle);
             body.transform.position = next;
+            CapPresentationResidual();
+        }
+
+        // Same stand test the server uses, applied only to presentation.
+        private Vector3 KeepStandable(Vector3 world)
+        {
+            if (plaza == null) return world;
+            Vector2 logical = new Vector2(world.x + 2f * world.y, 2f * world.y - world.x);
+            Vector2 resolved = ResolvePresentation(logical);
+            if ((resolved - logical).sqrMagnitude <= 0.0000001f) return world;
+            return plaza.Project(resolved);
+        }
+
+        private Vector2 ResolvePresentation(Vector2 logical)
+        {
+            float bound = plaza.PlayerCenterBounds;
+            float radius = plaza.PlayerRadius;
+            float px = Mathf.Clamp(logical.x, -bound, bound);
+            float py = Mathf.Clamp(logical.y, -bound, bound);
+            for (int iter = 0; iter < 3; iter++)
+            {
+                px = Mathf.Clamp(px, -bound, bound);
+                py = Mathf.Clamp(py, -bound, bound);
+                if (plaza.CircleObstacles != null)
+                {
+                    foreach (var obs in plaza.CircleObstacles)
+                    {
+                        float dx = px - obs.Center.x;
+                        float dy = py - obs.Center.y;
+                        float dist = Mathf.Sqrt(dx * dx + dy * dy);
+                        float minDist = obs.Radius + radius;
+                        if (dist < minDist)
+                        {
+                            if (dist == 0f)
+                            {
+                                px = obs.Center.x + minDist;
+                                py = obs.Center.y;
+                            }
+                            else
+                            {
+                                float scale = minDist / dist;
+                                px = obs.Center.x + dx * scale;
+                                py = obs.Center.y + dy * scale;
+                            }
+                        }
+                    }
+                }
+                if (plaza.RectObstacles != null)
+                {
+                    foreach (var obs in plaza.RectObstacles)
+                    {
+                        float nearestX = Mathf.Clamp(px, obs.MinX, obs.MaxX);
+                        float nearestY = Mathf.Clamp(py, obs.MinY, obs.MaxY);
+                        float dx = px - nearestX;
+                        float dy = py - nearestY;
+                        float distSq = dx * dx + dy * dy;
+                        if (distSq == 0f)
+                        {
+                            float penLeft = px - obs.MinX;
+                            float penRight = obs.MaxX - px;
+                            float penBottom = py - obs.MinY;
+                            float penTop = obs.MaxY - py;
+                            float minPen = Mathf.Min(Mathf.Min(penLeft, penRight), Mathf.Min(penBottom, penTop));
+                            if (minPen == penLeft) px = obs.MinX - radius;
+                            else if (minPen == penRight) px = obs.MaxX + radius;
+                            else if (minPen == penBottom) py = obs.MinY - radius;
+                            else py = obs.MaxY + radius;
+                        }
+                        else if (distSq < radius * radius)
+                        {
+                            float dist = Mathf.Sqrt(distSq);
+                            float scale = radius / dist;
+                            px = nearestX + dx * scale;
+                            py = nearestY + dy * scale;
+                        }
+                    }
+                }
+            }
+            return new Vector2(Mathf.Clamp(px, -bound, bound), Mathf.Clamp(py, -bound, bound));
+        }
+
+        // Consecutive snapshots before a tick can leave the body behind.
+        // The logical gap is capped at the same 0.36 limit used for lead.
+        private void CapPresentationResidual()
+        {
+            if (!placed || plaza == null) return;
+            Vector3 world = body.transform.position;
+            Vector2 here = new Vector2(world.x + 2f * world.y, 2f * world.y - world.x);
+            Vector2 auth = new Vector2(target.x + 2f * target.y, 2f * target.y - target.x);
+            Vector2 delta = here - auth;
+            float gap = delta.magnitude;
+            if (gap <= LeadLimit) return;
+            Vector2 capped = auth + delta / gap * LeadLimit;
+            body.transform.position = KeepStandable(plaza.Project(capped));
         }
 
         private Vector3 SettleToward(Vector3 pos, Vector3 goal, float dt)

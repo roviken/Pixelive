@@ -18,17 +18,17 @@ HZ_FRAME = 1.0 / 60.0
 
 
 def run_interval(interval_ms: int, frames_s: float = 0.40):
-    state = Town8Travel((0.0, 0.0))
-    state.snapshot((0.0, 0.0), 0.0)
+    state = Town8Travel((2.0, -12.0))
+    state.snapshot((2.0, -12.0), 0.0)
     state.set_drive((1.0, 0.0))
     rows = []
-    logical = (0.0, 0.0)
+    logical = (2.0, -12.0)
     interval = interval_ms / 1000.0
     next_snap = interval
     cum_logical = 0.0
     cum_present = 0.0
     prev = state.presented
-    prev_proj = project(0.0, 0.0)
+    prev_proj = project(2.0, -12.0)
     stalls = 0
     catchups = 0
     t = 0.0
@@ -71,15 +71,15 @@ def run_interval(interval_ms: int, frames_s: float = 0.40):
 
 
 def same_frame_packets():
-    state = Town8Travel((0.0, 0.0))
-    state.snapshot((0.0, 0.0), 0.0)
-    state.snapshot((0.2, 0.0), 0.050)
+    state = Town8Travel((2.0, -12.0))
+    state.snapshot((2.0, -12.0), 0.0)
+    state.snapshot((2.2, -12.0), 0.050)
     state.set_drive((1.0, 0.0))
     state.tick(HZ_FRAME)
     before = state.presented
     # Two packets in one presentation frame, second gap under 1 ms.
-    state.snapshot((0.4, 0.0), 0.100)
-    state.snapshot((0.6, 0.0), 0.1004)
+    state.snapshot((2.4, -12.0), 0.100)
+    state.snapshot((2.6, -12.0), 0.1004)
     start = state.presented
     state.tick(HZ_FRAME)
     return {
@@ -92,27 +92,27 @@ def same_frame_packets():
 
 
 def long_gap():
-    state = Town8Travel((0.0, 0.0))
-    state.snapshot((0.0, 0.0), 0.0)
-    state.snapshot((0.2, 0.0), 0.050)
+    state = Town8Travel((2.0, -12.0))
+    state.snapshot((2.0, -12.0), 0.0)
+    state.snapshot((2.2, -12.0), 0.050)
     state.set_drive((1.0, 0.0))
     t = 0.050
     while t < 0.050 + HZ_FRAME:
         state.tick(HZ_FRAME)
         t += HZ_FRAME
-    state.snapshot((0.4, 0.0), 0.350)  # 300 ms gap, above the 250 ms cap
+    state.snapshot((2.4, -12.0), 0.350)  # 300 ms gap, above the 250 ms cap
     return state.interval, state.remaining, state.presented
 
 
 def teleport():
-    state = Town8Travel((0.0, 0.0))
-    state.snapshot((0.0, 0.0), 0.0)
+    state = Town8Travel((2.0, -12.0))
+    state.snapshot((2.0, -12.0), 0.0)
     state.tick(HZ_FRAME)
     before = state.presented
-    state.snapshot((4.0, 0.0), 0.050)
+    state.snapshot((6.0, -12.0), 0.050)
     after_snap = state.presented
     state.tick(HZ_FRAME)
-    return before, after_snap, state.presented, dist(before, project(4.0, 0.0)), dist(after_snap, state.presented)
+    return before, after_snap, state.presented, dist(before, project(6.0, -12.0)), dist(after_snap, state.presented)
 
 
 def write_rows(path: Path, rows) -> None:
@@ -156,7 +156,7 @@ def main() -> int:
     )
     lines.append("long gap no longer sets self playback speed from the arrival interval")
     before, after_snap, after_tick, span, tick_step = teleport()
-    snapped = dist(after_snap, project(4.0, 0.0)) <= 0.0005
+    snapped = dist(after_snap, project(6.0, -12.0)) <= 0.0005
     lines.append(
         f"teleport: before={before} after_snap={after_snap} after_tick={after_tick} "
         f"span={span:.6f} first_tick_step={tick_step:.6f} snapped_on_arrival={snapped}"
