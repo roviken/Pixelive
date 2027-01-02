@@ -1123,9 +1123,9 @@ namespace Pixelive
                 lbl.style.borderBottomColor = borderColor;
                 lbl.style.borderLeftColor = borderColor;
 
-                // Other players can be addressed by clicking their name.
-                bool interactiveExpand = placed.IsTruncated || placed.Input.PlayerId == expandedNicknamePlayerId;
-                lbl.pickingMode = interactiveExpand || !placed.Input.IsSelf ? PickingMode.Position : PickingMode.Ignore;
+                // Self nametag never intercepts ground clicks; other players can be addressed or expanded.
+                bool interactiveExpand = !placed.Input.IsSelf && (placed.IsTruncated || placed.Input.PlayerId == expandedNicknamePlayerId);
+                lbl.pickingMode = placed.Input.IsSelf ? PickingMode.Ignore : PickingMode.Position;
                 lbl.focusable = interactiveExpand;
 
                 if (placed.HasLeaderLine)

@@ -97,7 +97,13 @@ class Town8Travel:
             self.release()
             return
         length = math.hypot(direction[0], direction[1]) or 1.0
-        self.drive = (direction[0] / length, direction[1] / length)
+        next_drive = (direction[0] / length, direction[1] / length)
+        if self.held and (
+            (next_drive[0] - self.drive[0]) ** 2 + (next_drive[1] - self.drive[1]) ** 2 > 0.0001
+        ):
+            self.authority_held_stop = False
+            self.authority_moved = False
+        self.drive = next_drive
         self.held = True
 
     def snapshot(self, logical, now: float) -> dict:
