@@ -3,6 +3,8 @@ from PIL import Image
 import json,hashlib,re
 r=Path(__file__).resolve().parent
 catalog=set(re.findall(r't\["(.*?)"\] = d;',(r/'../../client/Assets/Pixelive/PixeliveTailorLayers.cs').read_text('utf8')))
+readme=(r/'README.md').read_text(encoding='utf-8')
+assert '??' not in readme and '\ufffd' not in readme and 'west_cap' in readme
 previous={}
 for name,count in [('04-facing',82)]:
  folder=r/'../../client/Assets/Pixelive/Resources/Town8'
@@ -79,19 +81,34 @@ with (root/'mirror.csv').open(newline='') as file:
   if '_pin_' in key:assert c['one_side']==12
   if key.split('_')[1] in ['body','coat','shoe']:assert c['distinct']-c['shift_only']>=6,(key,row,c)
 print(totals[1])
-# Prove reproducibility of west-facing walk contact and passing poses.
+# Capture both soles before overlap, then compare all packed cells.
 from build import draw
 for sex in 'mf':
  for style in range(6):
   loaded={}
-  for row in [5,6,7]:
+  shoe=f'{sex}_shoe_{style}'
+  for row in range(8):
+   soles=[[],[]]
    for f in range(12):
-    for key,p in draw(row,f,sex,style).items():
+    masks={}
+    pose=draw(row,f,sex,style,boot_masks=masks)
+    for foot in (0,1):
+     y=masks[foot].getbbox()[3]-1
+     if f<8:
+      soles[foot].append(y)
+      assert (y==131)==((f+4*foot)%8<4),(shoe,row,f,foot,y)
+     else:
+      assert y==131
+    for key,p in pose.items():
      if key.startswith('u_') and sex=='f':continue
      if key.split('_')[1] in ('body','face') and style:continue
      if key not in loaded:loaded[key]=Image.open(folder/(key+'.png')).convert('RGBA')
      assert cell(loaded[key],row,f).tobytes()==p.tobytes(),(key,row,f)
-print('Runtime SHA-256 and west pose regeneration passed.')
+   for ys in soles:
+    assert max(abs(ys[i]-ys[i-1]) for i in range(8))<=3,(shoe,row,ys)
+   if row==0:
+    assert len({cell(loaded[shoe],row,f).tobytes() for f in range(8)})==8,shoe
+print('Runtime SHA-256, all 82 regenerated sheets, north poses and both soles passed.')
 
 from gait import run
 run(folder)

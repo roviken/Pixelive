@@ -59,7 +59,7 @@ def west_cap(key,w,h):
  d.ellipse((mid-1,4,mid+5,9),'#ffffff' if blue else '#72ae80')
  return im
 
-def draw(row,f,sex,style):
+def draw(row,f,sex,style,boot_masks=None):
  girl=sex=='f'
  ids=[sex+'_'+k+'_'+str(0 if k in ('body','face') else style) for k in ['body','shoe','coat','face','hair','hat','pin']]+['u_'+k+'_'+str(style) for k in ['scarf','glass','bag']]
  purple,light,dark=shades((['aa1639','4585c4','ad5429','7542ad','287951','ce3973'] if girl else ['57406c','ae1733','71404a','dac09e','354568','374370'])[style])
@@ -92,13 +92,13 @@ def draw(row,f,sex,style):
  legs=[]
  for i,s in enumerate([-1,1]):
   k=phase(i); stride=[16,8,0,-8,-16,-15,-6,8,0][k]
-  # Projection depth sorts the limbs, never the floor. The trailing
-  # toe clears the ground even with its two-pixel roll at lift-off.
+  # Target the lowest sole pixel, compensating for toe roll in profile.
   x,z=pos(s,stride,8)
-  y=131-[0,0,0,0,3,8,11,6,0][k]
+  tilt=round(abs(dx)*[-3,0,0,0,2,4,2,-2,0][k])
+  y=131-[0,0,0,0,2,5,6,3,0][k]-max(0,tilt)
   knee,q=pos(s,[8,6,2,-2,-6,1,9,11,0][k],8)
-  legs.append((z,x,y,k,knee,106+q+bob-[0,1,0,0,0,3,6,4,0][k],hip+round(s*7*dy)))
- for z,x,y,k,j,h,u in sorted(legs):
+  legs.append((z,x,y,k,knee,106+q+bob-[0,1,0,0,0,3,6,4,0][k],hip+round(s*7*dy),tilt,i))
+ for z,x,y,k,j,h,u,tilt,i in sorted(legs):
   # A nearer shin occludes the boot already painted behind it.
   limb=Image.new('RGBA',(96,144))
   d=ImageDraw.Draw(limb)
@@ -107,8 +107,9 @@ def draw(row,f,sex,style):
    oval(j,h,w//2,w//2,c)
   parts[0].alpha_composite(limb)
   parts[1].paste((0,0,0,0),(0,0,96,144),limb.getchannel('A'))
-  layer(1)
-  toe=round(dx*6); tilt=round(abs(dx)*[-3,0,0,0,2,4,2,-2,0][k])
+  boot_image=Image.new("RGBA",(96,144))
+  d=ImageDraw.Draw(boot_image)
+  toe=round(dx*6)
   l=x-7*facing; r=x+7*facing+toe
   box(x-7,y-18,15,16,boot,ink,4)
   poly(ink,(l,y-7),(x+5*facing,y-10),(r,y-7+tilt),(r+facing,y-2+tilt),(r-facing,y+tilt),(l+facing,y),(l-facing,y-2))
@@ -122,6 +123,8 @@ def draw(row,f,sex,style):
     line(lace,1,(x,y-13),(x+sign*4,y-9))
    oval(x,y-13,2,2,gold)
   if back:box(x-5,y-13,11,5,sole)
+  if boot_masks is not None:boot_masks[i]=boot_image.getchannel("A")
+  parts[1].alpha_composite(boot_image)
  layer(0);oval(X,Y-6,12,19,skin,ink);box(X-7,Y-32,15,20,skin,ink)
  layer(2)
  swing=[12,9,1,-7,-11,-8,-1,8,0]
