@@ -1454,7 +1454,7 @@ public sealed class PixeliveWorld : MonoBehaviour
             bool remote = room != null && !isSelf;
             if (remote)
             {
-                double arrivedAt = Time.realtimeSinceStartupAsDouble;
+                double arrivedAt = Time.unscaledTimeAsDouble;
                 view.Remote.Push(logical, arrivedAt);
                 if (!view.Remote.TryPresent(arrivedAt, out var shown)) shown = logical;
                 bool outfitChanged = previousAppearance != p.appearance || previousRole != view.RoleId;
@@ -1664,7 +1664,7 @@ public sealed class PixeliveWorld : MonoBehaviour
     private void TickTownPresentation(float elapsed)
     {
         atlasLibrary?.Tick();
-        double now = Time.realtimeSinceStartupAsDouble;
+        double now = Time.unscaledTimeAsDouble;
         foreach (var actor in actors.Values)
         {
             if (room != null && !actor.IsSelf && actor.Remote.TryPresent(now, out var shown))
@@ -1750,7 +1750,8 @@ public sealed class PixeliveWorld : MonoBehaviour
         if (cam != null && actors.TryGetValue(room.SessionId, out selfView) && selfView.Root != null)
         {
             Vector3 desired = selfView.Root.transform.position + Vector3.back * 10f;
-            camSmoothPos = Vector3.Lerp(camSmoothPos, desired, 1f - Mathf.Exp(-10f * Time.deltaTime));
+            // Camera follow uses the same unscaled presentation step as the body tick.
+            camSmoothPos = Vector3.Lerp(camSmoothPos, desired, 1f - Mathf.Exp(-10f * Time.unscaledDeltaTime));
             cam.transform.position = new Vector3(
                 Mathf.Round(camSmoothPos.x * CameraSnapPpu) / CameraSnapPpu,
                 Mathf.Round(camSmoothPos.y * CameraSnapPpu) / CameraSnapPpu,

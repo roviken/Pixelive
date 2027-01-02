@@ -13,7 +13,7 @@ HERE = Path(__file__).resolve().parent
 
 def main() -> int:
     codes = []
-    for name in ("step1_town8_interval.py", "step1_60hz.py", "step2_remote_buffer.py"):
+    for name in ("step1_town8_interval.py", "step1_60hz.py", "step2_remote_buffer.py", "step3_presentation_clock.py"):
         print(f"== {name} ==")
         codes.append(subprocess.call([sys.executable, str(HERE / name)]))
     return 1 if any(codes) else 0

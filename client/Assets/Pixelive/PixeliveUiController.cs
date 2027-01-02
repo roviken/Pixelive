@@ -1083,7 +1083,22 @@ namespace Pixelive
                 if (id == speechTarget) lbl.style.backgroundColor = (Color)new Color32(35, 88, 102, 255);
                 else lbl.style.backgroundColor = (Color)new Color32(11, 28, 54, 222);
                 // Motion only needs a transform update, not a layout pass per label.
-                lbl.style.translate = new Translate(placed.PanelRect.x, placed.PanelRect.y, 0);
+                // A centered label keeps its rendered center on the body anchor,
+                // even when the resolved box is wider than the estimated width.
+                bool centered = !placed.HasLeaderLine
+                    && Mathf.Abs(placed.PanelRect.center.x - placed.Input.AnchorPanelPos.x) <= 0.5f;
+                if (centered)
+                {
+                    lbl.style.left = placed.Input.AnchorPanelPos.x;
+                    lbl.style.top = placed.PanelRect.y;
+                    lbl.style.translate = new Translate(Length.Percent(-50), 0, 0);
+                }
+                else
+                {
+                    lbl.style.left = 0;
+                    lbl.style.top = 0;
+                    lbl.style.translate = new Translate(placed.PanelRect.x, placed.PanelRect.y, 0);
+                }
                 lbl.style.width = placed.PanelRect.width;
                 lbl.style.height = placed.PanelRect.height;
 
