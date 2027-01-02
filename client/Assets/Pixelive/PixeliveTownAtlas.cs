@@ -228,8 +228,9 @@ namespace Pixelive
         private PixelivePlazaConfig plaza;
         private readonly List<TravelSegment> queuedTravel = new List<TravelSegment>(4);
         // Presentation may lead the latest authority by this much logical walk
-        // while a key is held. It stays below the re-anchor slack.
-        private const float LeadLimit = 0.36f;
+        // while a key is held. Widened to 0.56 so ~98ms RTT first-move snapshots
+        // arrive without freezing at LeadLimit while staying well below ReanchorSlack (0.72).
+        private const float LeadLimit = 0.56f;
         // While a key is held, stay at walk speed inside this logical deadband.
         // One snapshot is about 0.2 logical units, so packet timing does not set speed.
         private const float CorrectDeadband = 0.34f;
@@ -489,7 +490,7 @@ namespace Pixelive
                 if (aheadBefore > softStart && leadProj > softStart)
                 {
                     float t = Mathf.Clamp01((aheadBefore - softStart) / (leadProj - softStart));
-                    float taper = Mathf.Lerp(1f, 0.20f, t);
+                    float taper = Mathf.Lerp(1f, 0.25f, t);
                     Vector3 stepDelta = next - pos;
                     float alongStep = Vector3.Dot(stepDelta, dir);
                     if (alongStep > 0f) next = pos + (stepDelta - dir * alongStep) + dir * (alongStep * taper);

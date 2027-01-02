@@ -73,9 +73,16 @@ public sealed class PixeliveWorld : MonoBehaviour
             Trim(arrivedAt);
         }
 
+        const int MaxDroppedAt = 32;
+
         void DropAt(int index)
         {
-            droppedAt.Add(samples[index].At);
+            double at = samples[index].At;
+            if (droppedAt.Count == 0 || Math.Abs(droppedAt[droppedAt.Count - 1] - at) > 0.0000001)
+            {
+                if (droppedAt.Count >= MaxDroppedAt) droppedAt.RemoveAt(0);
+                droppedAt.Add(at);
+            }
             samples.RemoveAt(index);
         }
 

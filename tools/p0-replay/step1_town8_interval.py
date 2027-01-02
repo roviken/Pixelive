@@ -57,7 +57,7 @@ def fmt(p) -> str:
     return f"({p[0]:.4f},{p[1]:.4f})"
 
 
-LEAD_LIMIT = 0.36
+LEAD_LIMIT = 0.56
 CORRECT_DEADBAND = 0.34
 CORRECT_FRACTION = 0.10
 
@@ -208,6 +208,18 @@ class Town8Travel:
             if (nxt[0] - pos[0]) * direction[0] + (nxt[1] - pos[1]) * direction[1] < 0.0:
                 nxt = pos
             lead = dist(project(self.drive[0] * LEAD_LIMIT / mag, self.drive[1] * LEAD_LIMIT / mag), (0.0, 0.0))
+            ahead_before = (pos[0] - self.target[0]) * direction[0] + (pos[1] - self.target[1]) * direction[1]
+            soft_start = lead * 0.65
+            if ahead_before > soft_start and lead > soft_start:
+                t = max(0.0, min(1.0, (ahead_before - soft_start) / (lead - soft_start)))
+                taper = 1.0 + (0.25 - 1.0) * t
+                step_dx, step_dy = nxt[0] - pos[0], nxt[1] - pos[1]
+                along_step = step_dx * direction[0] + step_dy * direction[1]
+                if along_step > 0.0:
+                    nxt = (
+                        pos[0] + (step_dx - direction[0] * along_step) + direction[0] * (along_step * taper),
+                        pos[1] + (step_dy - direction[1] * along_step) + direction[1] * (along_step * taper),
+                    )
             ahead_after = (nxt[0] - self.target[0]) * direction[0] + (nxt[1] - self.target[1]) * direction[1]
             if ahead_after > lead:
                 nxt = (nxt[0] - direction[0] * (ahead_after - lead), nxt[1] - direction[1] * (ahead_after - lead))
@@ -217,6 +229,18 @@ class Town8Travel:
         nxt = project(*keep_standable(unproject(*nxt)))
         if self.held and not self.authority_held_stop and walk_len > 1e-9:
             lead = dist(project(self.drive[0] * LEAD_LIMIT / mag, self.drive[1] * LEAD_LIMIT / mag), (0.0, 0.0))
+            ahead_before = (pos[0] - self.target[0]) * direction[0] + (pos[1] - self.target[1]) * direction[1]
+            soft_start = lead * 0.65
+            if ahead_before > soft_start and lead > soft_start:
+                t = max(0.0, min(1.0, (ahead_before - soft_start) / (lead - soft_start)))
+                taper = 1.0 + (0.25 - 1.0) * t
+                step_dx, step_dy = nxt[0] - pos[0], nxt[1] - pos[1]
+                along_step = step_dx * direction[0] + step_dy * direction[1]
+                if along_step > 0.0:
+                    nxt = (
+                        pos[0] + (step_dx - direction[0] * along_step) + direction[0] * (along_step * taper),
+                        pos[1] + (step_dy - direction[1] * along_step) + direction[1] * (along_step * taper),
+                    )
             ahead_after = (nxt[0] - self.target[0]) * direction[0] + (nxt[1] - self.target[1]) * direction[1]
             if ahead_after > lead:
                 nxt = (nxt[0] - direction[0] * (ahead_after - lead), nxt[1] - direction[1] * (ahead_after - lead))
