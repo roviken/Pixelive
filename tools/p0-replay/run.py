@@ -19,6 +19,7 @@ def main() -> int:
         "step2_remote_buffer.py",
         "step3_presentation_clock.py",
         "step4_gait_cycle.py",
+        "step5_sprint_checks.py",
     ):
         print(f"== {name} ==")
         codes.append(subprocess.call([sys.executable, str(HERE / name)]))

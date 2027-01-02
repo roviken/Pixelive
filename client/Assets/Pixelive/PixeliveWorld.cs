@@ -1700,13 +1700,40 @@ public sealed class PixeliveWorld : MonoBehaviour
 
         if (room == null || stateMachine.State != PixeliveAppState.InTown) return;
 
-        // Predict self presentation from the held key before this frame's travel tick.
-        // Snapshot handling still writes the authoritative logical position on arrival.
-        if (room != null && actors.TryGetValue(room.SessionId, out var predictSelf) && predictSelf.Atlas != null)
+        bool inputBlocked = ui != null && (ui.IsTextInputFocused || ui.IsModalVisible || !Application.isFocused);
+        bool battleActive = PixeliveBattleClient.IsBattleActive;
+        var kb = Keyboard.current;
+        if (kb != null && Application.isFocused && !inputBlocked && !battleActive && kb.escapeKey.wasPressedThisFrame)
         {
-            bool inputBlocked = ui != null && (ui.IsTextInputFocused || ui.IsModalVisible || !Application.isFocused);
-            Vector2Int held = inputBlocked || controller == null ? Vector2Int.zero : controller.Read();
-            predictSelf.Atlas.SetSelfDrive(new Vector2(held.x, held.y), held != Vector2Int.zero);
+            ui?.CancelSpeaker();
+            townRoute.Clear();
+            ui?.ClosePopupsOnEscape();
+            openLandmarkCardId = null;
+        }
+
+        Vector2Int move = Vector2Int.zero;
+        if (!inputBlocked && !battleActive)
+        {
+            move = controller != null ? controller.Read() : Vector2Int.zero;
+            if (move != Vector2Int.zero)
+            {
+                townRoute.Clear();
+            }
+            else if (actors.TryGetValue(room.SessionId, out var routeSelf) && townRoute.Count > 0)
+            {
+                move = FollowRoute(routeSelf.LastLogicalPos);
+            }
+        }
+        else
+        {
+            townRoute.Clear();
+        }
+
+        // Predict self presentation from the merged keyboard/click-to-move intent before this frame's travel tick.
+        // Snapshot handling still writes the authoritative logical position on arrival.
+        if (actors.TryGetValue(room.SessionId, out var predictSelf) && predictSelf.Atlas != null)
+        {
+            predictSelf.Atlas.SetSelfDrive(new Vector2(move.x, move.y), move != Vector2Int.zero);
         }
 
         TickTownPresentation(Time.unscaledDeltaTime);
@@ -1776,7 +1803,7 @@ public sealed class PixeliveWorld : MonoBehaviour
                 if (!view.IsSelf)
                 {
                     var feet = cam.WorldToViewportPoint(view.Root.transform.position);
-                    if (feet.z <= 0 || feet.x < 0 || feet.x > 1 || feet.y < 0 || feet.y > 1) continue;
+                    if (feet.z <= 0 || feet.x < -0.02f || feet.x > 1.02f || feet.y < -0.05f || feet.y > 1.08f) continue;
                 }
                 Vector3 headWorld = view.Root.transform.position + new Vector3(0f, view.Pose.NameHeight(view.IsSelf), 0f);
                 Vector2 anchorPanel = ui.WorldToPanel(cam, headWorld);
@@ -1803,17 +1830,9 @@ public sealed class PixeliveWorld : MonoBehaviour
         }
 
         // Keyboard shortcuts (strictly blocked during IME composition, text input, modal, or unfocused)
-        var kb = Keyboard.current;
-        if (kb != null && Application.isFocused && !ui.IsTextInputFocused && !ui.IsModalVisible)
+        if (kb != null && Application.isFocused && !inputBlocked)
         {
-            if (kb.escapeKey.wasPressedThisFrame)
-            {
-                ui.CancelSpeaker();
-                townRoute.Clear();
-                ui.ClosePopupsOnEscape();
-                openLandmarkCardId = null;
-            }
-            else if (kb.eKey.wasPressedThisFrame && latestSnapshot?.players != null)
+            if (kb.eKey.wasPressedThisFrame && latestSnapshot?.players != null)
             {
                 var self = Array.Find(latestSnapshot.players, player => player.id == room.SessionId);
                 if (self != null && self.inReadyZone)
@@ -1824,17 +1843,7 @@ public sealed class PixeliveWorld : MonoBehaviour
                     HandleLandmarkInteractRequested(activeNearestLandmark.Id);
                 }
             }
-
         }
-
-        // Movement input (blocked during text input / IME / modal / unfocused)
-        Vector2Int move = (ui.IsTextInputFocused || ui.IsModalVisible || !Application.isFocused)
-            ? Vector2Int.zero
-            : controller.Read();
-        if (move != Vector2Int.zero || ui.IsTextInputFocused || ui.IsModalVisible || !Application.isFocused)
-            townRoute.Clear();
-        else if (selfView != null && townRoute.Count > 0)
-            move = FollowRoute(selfView.LastLogicalPos);
 
         // M6: send "0,0" once on stop, then stay silent while idle; refresh every 100ms only while moving.
         if (move == Vector2Int.zero)

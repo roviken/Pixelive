@@ -264,13 +264,24 @@ namespace Pixelive
         public void SetSelfDrive(Vector2 logical, bool held)
         {
             if (!selfPredict) return;
-            driveLogical = held ? logical : Vector2.zero;
-            driveHeld = held && logical.sqrMagnitude > 0.0001f;
-            if (!driveHeld)
+            bool nextHeld = held && logical.sqrMagnitude > 0.0001f;
+            if (!nextHeld)
             {
+                driveLogical = Vector2.zero;
+                driveHeld = false;
+                authorityHeldStop = false;
+                authorityMovedWhileHeld = false;
+                return;
+            }
+            if (driveHeld && (logical - driveLogical).sqrMagnitude > 0.0001f)
+            {
+                // Switching held direction clears any previous obstacle stop and
+                // waits for authority to advance in the new direction.
                 authorityHeldStop = false;
                 authorityMovedWhileHeld = false;
             }
+            driveLogical = logical;
+            driveHeld = true;
         }
 
         public PixeliveAtlasActor(PixeliveAtlasLibrary library, PixeliveTownActor pose, SpriteRenderer body)
@@ -470,8 +481,19 @@ namespace Pixelive
                 float maxStep = walkLen * (1f + CorrectFraction);
                 if (delta.magnitude > maxStep) next = pos + delta.normalized * maxStep;
                 if (Vector3.Dot(next - pos, dir) < 0f) next = pos;
-                // Limit lead after this frame's trial step, not before it.
+                // Soft-taper forward speed in the upper lead band so high-RTT frames
+                // do not hard-freeze for multiple frames at LeadLimit.
                 float leadProj = plaza.Project(driveLogical * (LeadLimit / Mathf.Max(1f, driveLogical.magnitude))).magnitude;
+                float aheadBefore = Vector3.Dot(pos - target, dir);
+                float softStart = leadProj * 0.65f;
+                if (aheadBefore > softStart && leadProj > softStart)
+                {
+                    float t = Mathf.Clamp01((aheadBefore - softStart) / (leadProj - softStart));
+                    float taper = Mathf.Lerp(1f, 0.20f, t);
+                    Vector3 stepDelta = next - pos;
+                    float alongStep = Vector3.Dot(stepDelta, dir);
+                    if (alongStep > 0f) next = pos + (stepDelta - dir * alongStep) + dir * (alongStep * taper);
+                }
                 float aheadAfter = Vector3.Dot(next - target, dir);
                 if (aheadAfter > leadProj) next -= dir * (aheadAfter - leadProj);
                 if (Vector3.Dot(next - pos, dir) < 0f) next = pos;

@@ -276,6 +276,23 @@ namespace Pixelive
                 }
             }
 
+            // Top-edge clamp: keep players near the top safe edge visible inside safeBounds
+            // instead of dropping straight to overflow when upward rows collide with face bounds.
+            if (safeAnchor.y - height < safeBounds.yMin + RowStep * 0.5f)
+            {
+                Rect topCandidate = ClampRect(
+                    new Rect(safeAnchor.x - width * 0.5f, safeBounds.yMin, width, height),
+                    safeBounds);
+                if (!FindFirstOverlap(topCandidate, out _))
+                {
+                    chosenRect = topCandidate;
+                    hasLeader = false;
+                    leaderStart = Vector2.zero;
+                    leaderEnd = Vector2.zero;
+                    return true;
+                }
+            }
+
             // 4: Left callout with leader line, cleared outside centered-column blockers.
             if (TryPlaceSideCallout(safeAnchor, width, height, safeBounds, placeRight: false, out chosenRect, out leaderStart, out leaderEnd))
             {
