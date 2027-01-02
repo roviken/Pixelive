@@ -19,7 +19,7 @@
       "path": "Town8/m_shoe_0",
       "order": 20,
       "dye": false,
-      "top": 101
+      "top": 104
     },
     {
       "item": "m_coat_0",
@@ -92,7 +92,7 @@
       "path": "Town8/m_shoe_1",
       "order": 20,
       "dye": false,
-      "top": 101
+      "top": 104
     },
     {
       "item": "m_coat_1",
@@ -158,7 +158,7 @@
       "path": "Town8/m_shoe_2",
       "order": 20,
       "dye": false,
-      "top": 101
+      "top": 104
     },
     {
       "item": "m_coat_2",
@@ -224,7 +224,7 @@
       "path": "Town8/m_shoe_3",
       "order": 20,
       "dye": false,
-      "top": 101
+      "top": 104
     },
     {
       "item": "m_coat_3",
@@ -290,7 +290,7 @@
       "path": "Town8/m_shoe_4",
       "order": 20,
       "dye": false,
-      "top": 101
+      "top": 104
     },
     {
       "item": "m_coat_4",
@@ -356,7 +356,7 @@
       "path": "Town8/m_shoe_5",
       "order": 20,
       "dye": false,
-      "top": 101
+      "top": 104
     },
     {
       "item": "m_coat_5",
@@ -429,7 +429,7 @@
       "path": "Town8/f_shoe_0",
       "order": 20,
       "dye": false,
-      "top": 101
+      "top": 104
     },
     {
       "item": "f_coat_0",
@@ -471,7 +471,7 @@
       "path": "Town8/f_shoe_1",
       "order": 20,
       "dye": false,
-      "top": 101
+      "top": 104
     },
     {
       "item": "f_coat_1",
@@ -506,7 +506,7 @@
       "path": "Town8/f_shoe_2",
       "order": 20,
       "dye": false,
-      "top": 101
+      "top": 104
     },
     {
       "item": "f_coat_2",
@@ -541,7 +541,7 @@
       "path": "Town8/f_shoe_3",
       "order": 20,
       "dye": false,
-      "top": 101
+      "top": 104
     },
     {
       "item": "f_coat_3",
@@ -576,7 +576,7 @@
       "path": "Town8/f_shoe_4",
       "order": 20,
       "dye": false,
-      "top": 101
+      "top": 104
     },
     {
       "item": "f_coat_4",
@@ -611,7 +611,7 @@
       "path": "Town8/f_shoe_5",
       "order": 20,
       "dye": false,
-      "top": 101
+      "top": 104
     },
     {
       "item": "f_coat_5",

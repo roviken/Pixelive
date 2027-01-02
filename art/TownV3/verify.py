@@ -83,6 +83,7 @@ with (root/'mirror.csv').open(newline='') as file:
 print(totals[1])
 # Capture both soles before overlap, then compare all packed cells.
 from build import draw
+ownership={}
 for sex in 'mf':
  for style in range(6):
   loaded={}
@@ -91,7 +92,9 @@ for sex in 'mf':
    soles=[[],[]]
    for f in range(12):
     masks={}
-    pose=draw(row,f,sex,style,boot_masks=masks)
+    owners=Image.new("L",(96,144))
+    pose=draw(row,f,sex,style,boot_masks=masks,owners=owners)
+    if f<8:ownership[shoe,row,f]=owners
     for foot in (0,1):
      y=masks[foot].getbbox()[3]-1
      if f<8:
@@ -111,4 +114,4 @@ for sex in 'mf':
 print('Runtime SHA-256, all 82 regenerated sheets, north poses and both soles passed.')
 
 from gait import run
-run(folder)
+run(folder,ownership=ownership)

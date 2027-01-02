@@ -41,7 +41,9 @@ def measure(parts, frame):
                 eye_from_sole_x=ex-sx if iris else None,shoulder_above_floor=floor-ay)
 
 
-def run(folder, report=None, baseline=False):
+def run(folder, report=None, baseline=False, ownership=None):
+    from visible import contours, sequence
+    visible_rows = []
     spec = json.loads((folder/'manifest.json').read_text())
     layers = {l['item']:l for l in spec['layers']}
     groups = DEFAULTS.copy()
@@ -58,22 +60,34 @@ def run(folder, report=None, baseline=False):
         images = {k:Image.open(folder/(k+'.png')).convert('RGBA') for k in names}
         for row,direction in enumerate(DIRECTIONS):
             seq = []
+            samples = []
             for f in range(8):
                 out = Image.new('RGBA',(96,144))
                 parts = {}
+                foreground = Image.new("L",out.size)
                 for k in sorted(names,key=lambda k:layers[k].get('orderByDirection',[layers[k]['order']]*8)[row]):
                     p = images[k].crop((96*f,144*row,96*f+96,144*row+144))
                     parts[k.split('_')[1]] = p
                     if layers[k]['dye']:
                         tint = (61,43,79,255) if k.startswith('m') else (148,64,58,255)
                         p = ImageChops.multiply(p,Image.new('RGBA',p.size,tint))
+                    if k.split('_')[1]=='shoe':
+                        shoe = k
+                    elif 'shoe' in parts:
+                        foreground = ImageChops.lighter(foreground,p.getchannel('A'))
                     out.alpha_composite(p)
+                if ownership is not None:
+                    samples.append(contours(ownership[shoe,row,f],parts['shoe'],foreground,out,row))
                 m = measure(parts,out)
                 if not baseline:
                     assert m['sole_y']==131 and parts['shoe'].getbbox()[3]==132,(index,direction,f,m)
                     assert (m['eye_y'] is not None)==(2<=row<=6)
                 seq.append(m)
                 result.append(dict(group=index,direction=direction,column=f,**m))
+            if samples:
+                sequence(samples,(index,direction),baseline)
+                for f,sample in enumerate(samples):
+                    visible_rows.append(dict(group=index,shoe=shoe,direction=direction,column=f,**sample))
             for key in seq[0]:
                 if key in ('sole_x','eye_from_sole_x') or seq[0][key] is None:
                     continue
@@ -83,6 +97,17 @@ def run(folder, report=None, baseline=False):
                 maxima[key] = tuple(map(max,zip(maxima.get(key,(0,0,0)),stats)))
                 if not baseline:
                     assert stats[0]<=1 and stats[1]<=2,(index,direction,key,values)
+    if visible_rows:
+        for stage in ('packed','outfit'):
+            hidden = [(s['group'],s['direction'],s['column'],foot) for s in visible_rows
+                      for foot in ('right','left') if s[stage+'_'+foot] is None]
+            print(stage,'fully hidden',len(hidden),'max visible step',
+                  max(s[stage+'_'+foot+'_delta'] or 0 for s in visible_rows for foot in ('right','left')))
+        if report:
+            with report.with_suffix('.visible.csv').open('w',newline='') as f:
+                writer=csv.DictWriter(f,fieldnames=list(visible_rows[0]))
+                writer.writeheader()
+                writer.writerows(visible_rows)
     if report:
         with report.open('w',newline='') as f:
             writer = csv.DictWriter(f,fieldnames=list(result[0]))

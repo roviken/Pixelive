@@ -59,7 +59,7 @@ def west_cap(key,w,h):
  d.ellipse((mid-1,4,mid+5,9),'#ffffff' if blue else '#72ae80')
  return im
 
-def draw(row,f,sex,style,boot_masks=None):
+def draw(row,f,sex,style,boot_masks=None,owners=None):
  girl=sex=='f'
  ids=[sex+'_'+k+'_'+str(0 if k in ('body','face') else style) for k in ['body','shoe','coat','face','hair','hat','pin']]+['u_'+k+'_'+str(style) for k in ['scarf','glass','bag']]
  purple,light,dark=shades((['aa1639','4585c4','ad5429','7542ad','287951','ce3973'] if girl else ['57406c','ae1733','71404a','dac09e','354568','374370'])[style])
@@ -92,10 +92,13 @@ def draw(row,f,sex,style,boot_masks=None):
  legs=[]
  for i,s in enumerate([-1,1]):
   k=phase(i); stride=[16,8,0,-8,-16,-15,-6,8,0][k]
+  # On rear diagonals the heel passes behind the near shin just before contact.
+  if a==1 and k==7:stride=5
   # Target the lowest sole pixel, compensating for toe roll in profile.
   x,z=pos(s,stride,8)
-  tilt=round(abs(dx)*[-3,0,0,0,2,4,2,-2,0][k])
-  y=131-[0,0,0,0,2,5,6,3,0][k]-max(0,tilt)
+  tilt=round(abs(dx)*[-3,0,0,0,1,1,0,-1,0][k])
+  lift=[0,0,0,0,2,3,5,2,0] if dx else [0,0,0,0,2,5,6,3,0]
+  y=131-lift[k]-max(0,tilt)
   knee,q=pos(s,[8,6,2,-2,-6,1,9,11,0][k],8)
   legs.append((z,x,y,k,knee,106+q+bob-[0,1,0,0,0,3,6,4,0][k],hip+round(s*7*dy),tilt,i))
  for z,x,y,k,j,h,u,tilt,i in sorted(legs):
@@ -105,6 +108,7 @@ def draw(row,f,sex,style,boot_masks=None):
   for c,w in [(ink,15),('#49344a',11),('#775064',6)]:
    line(c,w,(u,Y+6),(j,h),(x,y-10))
    oval(j,h,w//2,w//2,c)
+  if owners is not None:owners.paste(0,(0,0,96,144),limb.getchannel("A"))
   parts[0].alpha_composite(limb)
   parts[1].paste((0,0,0,0),(0,0,96,144),limb.getchannel('A'))
   boot_image=Image.new("RGBA",(96,144))
@@ -124,6 +128,7 @@ def draw(row,f,sex,style,boot_masks=None):
    oval(x,y-13,2,2,gold)
   if back:box(x-5,y-13,11,5,sole)
   if boot_masks is not None:boot_masks[i]=boot_image.getchannel("A")
+  if owners is not None:owners.paste(i+1,(0,0,96,144),boot_image.getchannel("A"))
   parts[1].alpha_composite(boot_image)
  layer(0);oval(X,Y-6,12,19,skin,ink);box(X-7,Y-32,15,20,skin,ink)
  layer(2)
