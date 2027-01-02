@@ -12,70 +12,70 @@
       "path": "Town8/m_body_0",
       "order": 10,
       "dye": false,
-      "top": 21
+      "top": 22
     },
     {
       "item": "m_shoe_0",
       "path": "Town8/m_shoe_0",
       "order": 20,
       "dye": false,
-      "top": 95
+      "top": 99
     },
     {
       "item": "m_coat_0",
       "path": "Town8/m_coat_0",
       "order": 30,
       "dye": false,
-      "top": 60
+      "top": 61
     },
     {
       "item": "m_face_0",
       "path": "Town8/m_face_0",
       "order": 40,
       "dye": false,
-      "top": 37
+      "top": 38
     },
     {
       "item": "m_hair_0",
       "path": "Town8/m_hair_0",
       "order": 50,
       "dye": true,
-      "top": 14
+      "top": 15
     },
     {
       "item": "m_hat_0",
       "path": "Town8/m_hat_0",
       "order": 80,
       "dye": false,
-      "top": 14
+      "top": 15
     },
     {
       "item": "m_pin_0",
       "path": "Town8/m_pin_0",
       "order": 90,
       "dye": false,
-      "top": 28
+      "top": 29
     },
     {
       "item": "u_scarf_0",
       "path": "Town8/u_scarf_0",
       "order": 60,
       "dye": false,
-      "top": 55
+      "top": 56
     },
     {
       "item": "u_glass_0",
       "path": "Town8/u_glass_0",
       "order": 70,
       "dye": false,
-      "top": 37
+      "top": 38
     },
     {
       "item": "u_bag_0",
       "path": "Town8/u_bag_0",
       "order": 35,
       "dye": false,
-      "top": 66,
+      "top": 67,
       "orderByDirection": [
         65,
         65,
@@ -92,56 +92,56 @@
       "path": "Town8/m_shoe_1",
       "order": 20,
       "dye": false,
-      "top": 95
+      "top": 99
     },
     {
       "item": "m_coat_1",
       "path": "Town8/m_coat_1",
       "order": 30,
       "dye": false,
-      "top": 58
+      "top": 59
     },
     {
       "item": "m_hair_1",
       "path": "Town8/m_hair_1",
       "order": 50,
       "dye": true,
-      "top": 17
+      "top": 18
     },
     {
       "item": "m_hat_1",
       "path": "Town8/m_hat_1",
       "order": 80,
       "dye": false,
-      "top": 13
+      "top": 14
     },
     {
       "item": "m_pin_1",
       "path": "Town8/m_pin_1",
       "order": 90,
       "dye": false,
-      "top": 28
+      "top": 29
     },
     {
       "item": "u_scarf_1",
       "path": "Town8/u_scarf_1",
       "order": 60,
       "dye": false,
-      "top": 55
+      "top": 56
     },
     {
       "item": "u_glass_1",
       "path": "Town8/u_glass_1",
       "order": 70,
       "dye": false,
-      "top": 38
+      "top": 39
     },
     {
       "item": "u_bag_1",
       "path": "Town8/u_bag_1",
       "order": 35,
       "dye": false,
-      "top": 66,
+      "top": 67,
       "orderByDirection": [
         65,
         65,
@@ -158,56 +158,56 @@
       "path": "Town8/m_shoe_2",
       "order": 20,
       "dye": false,
-      "top": 95
+      "top": 99
     },
     {
       "item": "m_coat_2",
       "path": "Town8/m_coat_2",
       "order": 30,
       "dye": false,
-      "top": 58
+      "top": 59
     },
     {
       "item": "m_hair_2",
       "path": "Town8/m_hair_2",
       "order": 50,
       "dye": true,
-      "top": 17
+      "top": 18
     },
     {
       "item": "m_hat_2",
       "path": "Town8/m_hat_2",
       "order": 80,
       "dye": false,
-      "top": 10
+      "top": 11
     },
     {
       "item": "m_pin_2",
       "path": "Town8/m_pin_2",
       "order": 90,
       "dye": false,
-      "top": 28
+      "top": 29
     },
     {
       "item": "u_scarf_2",
       "path": "Town8/u_scarf_2",
       "order": 60,
       "dye": false,
-      "top": 55
+      "top": 56
     },
     {
       "item": "u_glass_2",
       "path": "Town8/u_glass_2",
       "order": 70,
       "dye": false,
-      "top": 37
+      "top": 38
     },
     {
       "item": "u_bag_2",
       "path": "Town8/u_bag_2",
       "order": 35,
       "dye": false,
-      "top": 66,
+      "top": 67,
       "orderByDirection": [
         65,
         65,
@@ -224,56 +224,56 @@
       "path": "Town8/m_shoe_3",
       "order": 20,
       "dye": false,
-      "top": 95
+      "top": 99
     },
     {
       "item": "m_coat_3",
       "path": "Town8/m_coat_3",
       "order": 30,
       "dye": false,
-      "top": 58
+      "top": 59
     },
     {
       "item": "m_hair_3",
       "path": "Town8/m_hair_3",
       "order": 50,
       "dye": true,
-      "top": 17
+      "top": 18
     },
     {
       "item": "m_hat_3",
       "path": "Town8/m_hat_3",
       "order": 80,
       "dye": false,
-      "top": 6
+      "top": 7
     },
     {
       "item": "m_pin_3",
       "path": "Town8/m_pin_3",
       "order": 90,
       "dye": false,
-      "top": 28
+      "top": 29
     },
     {
       "item": "u_scarf_3",
       "path": "Town8/u_scarf_3",
       "order": 60,
       "dye": false,
-      "top": 55
+      "top": 56
     },
     {
       "item": "u_glass_3",
       "path": "Town8/u_glass_3",
       "order": 70,
       "dye": false,
-      "top": 38
+      "top": 39
     },
     {
       "item": "u_bag_3",
       "path": "Town8/u_bag_3",
       "order": 35,
       "dye": false,
-      "top": 66,
+      "top": 67,
       "orderByDirection": [
         65,
         65,
@@ -290,56 +290,56 @@
       "path": "Town8/m_shoe_4",
       "order": 20,
       "dye": false,
-      "top": 95
+      "top": 99
     },
     {
       "item": "m_coat_4",
       "path": "Town8/m_coat_4",
       "order": 30,
       "dye": false,
-      "top": 58
+      "top": 59
     },
     {
       "item": "m_hair_4",
       "path": "Town8/m_hair_4",
       "order": 50,
       "dye": true,
-      "top": 17
+      "top": 18
     },
     {
       "item": "m_hat_4",
       "path": "Town8/m_hat_4",
       "order": 80,
       "dye": false,
-      "top": 8
+      "top": 9
     },
     {
       "item": "m_pin_4",
       "path": "Town8/m_pin_4",
       "order": 90,
       "dye": false,
-      "top": 28
+      "top": 29
     },
     {
       "item": "u_scarf_4",
       "path": "Town8/u_scarf_4",
       "order": 60,
       "dye": false,
-      "top": 55
+      "top": 56
     },
     {
       "item": "u_glass_4",
       "path": "Town8/u_glass_4",
       "order": 70,
       "dye": false,
-      "top": 37
+      "top": 38
     },
     {
       "item": "u_bag_4",
       "path": "Town8/u_bag_4",
       "order": 35,
       "dye": false,
-      "top": 66,
+      "top": 67,
       "orderByDirection": [
         65,
         65,
@@ -356,56 +356,56 @@
       "path": "Town8/m_shoe_5",
       "order": 20,
       "dye": false,
-      "top": 95
+      "top": 99
     },
     {
       "item": "m_coat_5",
       "path": "Town8/m_coat_5",
       "order": 30,
       "dye": false,
-      "top": 58
+      "top": 59
     },
     {
       "item": "m_hair_5",
       "path": "Town8/m_hair_5",
       "order": 50,
       "dye": true,
-      "top": 17
+      "top": 18
     },
     {
       "item": "m_hat_5",
       "path": "Town8/m_hat_5",
       "order": 80,
       "dye": false,
-      "top": 13
+      "top": 14
     },
     {
       "item": "m_pin_5",
       "path": "Town8/m_pin_5",
       "order": 90,
       "dye": false,
-      "top": 28
+      "top": 29
     },
     {
       "item": "u_scarf_5",
       "path": "Town8/u_scarf_5",
       "order": 60,
       "dye": false,
-      "top": 55
+      "top": 56
     },
     {
       "item": "u_glass_5",
       "path": "Town8/u_glass_5",
       "order": 70,
       "dye": false,
-      "top": 37
+      "top": 38
     },
     {
       "item": "u_bag_5",
       "path": "Town8/u_bag_5",
       "order": 35,
       "dye": false,
-      "top": 66,
+      "top": 67,
       "orderByDirection": [
         65,
         65,
@@ -422,224 +422,224 @@
       "path": "Town8/f_body_0",
       "order": 10,
       "dye": false,
-      "top": 21
+      "top": 22
     },
     {
       "item": "f_shoe_0",
       "path": "Town8/f_shoe_0",
       "order": 20,
       "dye": false,
-      "top": 95
+      "top": 99
     },
     {
       "item": "f_coat_0",
       "path": "Town8/f_coat_0",
       "order": 30,
       "dye": false,
-      "top": 58
+      "top": 59
     },
     {
       "item": "f_face_0",
       "path": "Town8/f_face_0",
       "order": 40,
       "dye": false,
-      "top": 37
+      "top": 38
     },
     {
       "item": "f_hair_0",
       "path": "Town8/f_hair_0",
       "order": 50,
       "dye": true,
-      "top": 17
+      "top": 18
     },
     {
       "item": "f_hat_0",
       "path": "Town8/f_hat_0",
       "order": 80,
       "dye": false,
-      "top": 12
+      "top": 13
     },
     {
       "item": "f_pin_0",
       "path": "Town8/f_pin_0",
       "order": 90,
       "dye": false,
-      "top": 28
+      "top": 29
     },
     {
       "item": "f_shoe_1",
       "path": "Town8/f_shoe_1",
       "order": 20,
       "dye": false,
-      "top": 95
+      "top": 99
     },
     {
       "item": "f_coat_1",
       "path": "Town8/f_coat_1",
       "order": 30,
       "dye": false,
-      "top": 58
+      "top": 59
     },
     {
       "item": "f_hair_1",
       "path": "Town8/f_hair_1",
       "order": 50,
       "dye": true,
-      "top": 17
+      "top": 18
     },
     {
       "item": "f_hat_1",
       "path": "Town8/f_hat_1",
       "order": 80,
       "dye": false,
-      "top": 5
+      "top": 6
     },
     {
       "item": "f_pin_1",
       "path": "Town8/f_pin_1",
       "order": 90,
       "dye": false,
-      "top": 28
+      "top": 29
     },
     {
       "item": "f_shoe_2",
       "path": "Town8/f_shoe_2",
       "order": 20,
       "dye": false,
-      "top": 95
+      "top": 99
     },
     {
       "item": "f_coat_2",
       "path": "Town8/f_coat_2",
       "order": 30,
       "dye": false,
-      "top": 58
+      "top": 59
     },
     {
       "item": "f_hair_2",
       "path": "Town8/f_hair_2",
       "order": 50,
       "dye": true,
-      "top": 17
+      "top": 18
     },
     {
       "item": "f_hat_2",
       "path": "Town8/f_hat_2",
       "order": 80,
       "dye": false,
-      "top": 10
+      "top": 11
     },
     {
       "item": "f_pin_2",
       "path": "Town8/f_pin_2",
       "order": 90,
       "dye": false,
-      "top": 28
+      "top": 29
     },
     {
       "item": "f_shoe_3",
       "path": "Town8/f_shoe_3",
       "order": 20,
       "dye": false,
-      "top": 95
+      "top": 99
     },
     {
       "item": "f_coat_3",
       "path": "Town8/f_coat_3",
       "order": 30,
       "dye": false,
-      "top": 58
+      "top": 59
     },
     {
       "item": "f_hair_3",
       "path": "Town8/f_hair_3",
       "order": 50,
       "dye": true,
-      "top": 17
+      "top": 18
     },
     {
       "item": "f_hat_3",
       "path": "Town8/f_hat_3",
       "order": 80,
       "dye": false,
-      "top": 4
+      "top": 5
     },
     {
       "item": "f_pin_3",
       "path": "Town8/f_pin_3",
       "order": 90,
       "dye": false,
-      "top": 28
+      "top": 29
     },
     {
       "item": "f_shoe_4",
       "path": "Town8/f_shoe_4",
       "order": 20,
       "dye": false,
-      "top": 95
+      "top": 99
     },
     {
       "item": "f_coat_4",
       "path": "Town8/f_coat_4",
       "order": 30,
       "dye": false,
-      "top": 58
+      "top": 59
     },
     {
       "item": "f_hair_4",
       "path": "Town8/f_hair_4",
       "order": 50,
       "dye": true,
-      "top": 17
+      "top": 18
     },
     {
       "item": "f_hat_4",
       "path": "Town8/f_hat_4",
       "order": 80,
       "dye": false,
-      "top": 5
+      "top": 6
     },
     {
       "item": "f_pin_4",
       "path": "Town8/f_pin_4",
       "order": 90,
       "dye": false,
-      "top": 28
+      "top": 29
     },
     {
       "item": "f_shoe_5",
       "path": "Town8/f_shoe_5",
       "order": 20,
       "dye": false,
-      "top": 95
+      "top": 99
     },
     {
       "item": "f_coat_5",
       "path": "Town8/f_coat_5",
       "order": 30,
       "dye": false,
-      "top": 58
+      "top": 59
     },
     {
       "item": "f_hair_5",
       "path": "Town8/f_hair_5",
       "order": 50,
       "dye": true,
-      "top": 17
+      "top": 18
     },
     {
       "item": "f_hat_5",
       "path": "Town8/f_hat_5",
       "order": 80,
       "dye": false,
-      "top": 6
+      "top": 7
     },
     {
       "item": "f_pin_5",
       "path": "Town8/f_pin_5",
       "order": 90,
       "dye": false,
-      "top": 28
+      "top": 29
     }
   ]
 }

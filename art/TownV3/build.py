@@ -83,17 +83,21 @@ def draw(row,f,sex,style):
  profile=3 if dx<0 else 1
  walk=f<8
  t=f if walk else 8
- bob=[0,2,0,-2,0,2,0,-2,0,-1,-1,0][f]
- sway=[0,1,2,1,0,-1,-2,-1,0,0,0,0][f]
- X=48-round(sway*dy); Y=85+bob; H=42+bob
+ bob=[0,1,0,0,0,1,0,0,0,-1,-1,0][f]
+ sway=[0,1,1,0,0,-1,-1,0,0,0,0,0][f]
+ hip=48-round(sway*dy)
+ X=48; Y=85+(0 if walk else bob); H=42+bob
  def phase(i):return (t+4*i)%8 if walk else 8
  def pos(s,z,r):return round(48+dx*z+s*dy*r),round(dy*z*.34-s*dx*2.5)
  legs=[]
  for i,s in enumerate([-1,1]):
   k=phase(i); stride=[16,8,0,-8,-16,-15,-6,8,0][k]
-  x,z=pos(s,stride,8); y=131+z if walk else 131; y-=[0,0,0,0,1,8,12,7,0][k]
+  # Projection depth sorts the limbs, never the floor. The trailing
+  # toe clears the ground even with its two-pixel roll at lift-off.
+  x,z=pos(s,stride,8)
+  y=131-[0,0,0,0,3,8,11,6,0][k]
   knee,q=pos(s,[8,6,2,-2,-6,1,9,11,0][k],8)
-  legs.append((z,x,y,k,knee,106+q+bob-[0,1,0,0,0,3,6,4,0][k],X+round(s*7*dy)))
+  legs.append((z,x,y,k,knee,106+q+bob-[0,1,0,0,0,3,6,4,0][k],hip+round(s*7*dy)))
  for z,x,y,k,j,h,u in sorted(legs):
   # A nearer shin occludes the boot already painted behind it.
   limb=Image.new('RGBA',(96,144))
@@ -120,19 +124,27 @@ def draw(row,f,sex,style):
   if back:box(x-5,y-13,11,5,sole)
  layer(0);oval(X,Y-6,12,19,skin,ink);box(X-7,Y-32,15,20,skin,ink)
  layer(2)
+ swing=[12,9,1,-7,-11,-8,-1,8,0]
  def arm(s):
-  k=phase(int(s<0)); reach=[14,11,2,-8,-14,-10,-2,8,0][k]
+  k=phase(int(s<0)); reach=swing[k]
   u=X+round(s*16*dy); v=Y-15
-  e=u+round(dx*(reach*.45-4)+s*4*dy); j=v+14+round(dy*reach*.22)
+  e=u+round(dx*(reach*.38-3)+s*4*dy); j=v+15+round(dy*reach*.16)
   w=u+round(dx*reach+s*5*dy); h=v+26+round(dy*reach*.45)-abs(reach)//4
+  if not walk:e,j=u+round(-4*dx+s*4*dy),v+14
+  # Keep the upper sleeve attached to a level shoulder as the elbow turns.
   for color,width in [(ink,16),(dark,12),(purple,9)]:
-   line(color,width,(u,v),(e,j),(w,h));oval(e,j,width//2,width//2,color)
+   if walk:
+    oval(u,v+3,width//2,width//2,color)
+    line(color,width,(u,v+3),(u,v+6),(e,j),(w,h))
+   else:
+    line(color,width,(u,v),(e,j),(w,h))
+   oval(e,j,width//2,width//2,color)
   oval(w,h+4,6,6,'#85453e',ink);box(w-7,h-5,15,8,cream,ink)
   line(light,2,(u-3,v),(e-3,j-2))
- far=facing if dx else (-1 if dy*[14,11,2,-8,-14,-10,-2,8,0][t]>0 else 1)
+ far=facing if dx else (-1 if dy*swing[t]>0 else 1)
  arm(far)
  w=14 if side else 18
- b=Y+14+int(girl)*5; lag=[-1,0,2,1,-1,0,2,1,0,0,1,2][f]
+ b=Y+14+int(girl)*5; lag=[0,1,1,0,0,1,1,0,0,0,1,2][f]
  for n,c in [(0,ink),(2,purple)]:
   poly(c,(X-w+n,Y-14),(X-10,Y-23+n),(X+10,Y-23+n),(X+w-n,Y-14),(X+w+3-n,b-n+lag),(X,b+4-n),(X-w-3+n,b-n-lag))
  line(dark,4,(X-w,b-4-lag),(X,b),(X+w,b-4+lag))
@@ -189,6 +201,7 @@ def draw(row,f,sex,style):
    eye(i)
   if girl:oval(X+round(13*dx),H+11,3,2,blush,ink)
   q=X+round(13*dx);line('#a55050',1,(q-2,H+11),(q,H+12),(q+2,H+11))
+ hair_lag=0 if walk else lag
  layer(4)
  def gray(n):return (n,n,n,255)
  oval(X,H-6,21,16,gray(152),gray(55))
@@ -202,8 +215,8 @@ def draw(row,f,sex,style):
   poly(gray(181),pt(x-w+2,y),pt(x,y-4),pt(x+w-2,y),pt(u+(1 if u<x else -1),v-4),pt(x-w+2,y+4))
   line(gray(246),2,pt(x-w+3,y),pt(x,y-2),pt(x+3,y-1))
  if back:
-  for i in range(-2,3):lock(i*8,5-abs(i),i*9-3,18-abs(i)*2+lag,8)
- for args in [(-19,-8,-29,3,7),(-15,-15,-30,-10,8),(-9,-19,-22,-24,7),(1,-20,-4,-29,9),(10,-18,20,-26,9),(18,-13,29,-14,7),(19,-10,27,0,7),(-15,-10,-21,6,8),(-8,-13,-13,-1,9),(1,-14,-6,-4+lag,9),(9,-13,5,-2+lag,8),(16,-12,21,-4+lag,7)]:lock(*args)
+  for i in range(-2,3):lock(i*8,5-abs(i),i*9-3,18-abs(i)*2+hair_lag,8)
+ for args in [(-19,-8,-29,3,7),(-15,-15,-30,-10,8),(-9,-19,-22,-24,7),(1,-20,-4,-29,9),(10,-18,20,-26,9),(18,-13,29,-14,7),(19,-10,27,0,7),(-15,-10,-21,6,8),(-8,-13,-13,-1,9),(1,-14,-6,-4+hair_lag,9),(9,-13,5,-2+hair_lag,8),(16,-12,21,-4+hair_lag,7)]:lock(*args)
  if a in (1,2,3):
   ear=X-8*facing
   layer(3);oval(ear,H+5,4,5,skin,ink);oval(ear-facing,H+6,2,3,blush)
@@ -226,8 +239,8 @@ def draw(row,f,sex,style):
   if girl and style in (0,2,3,4,5):
    for sign in ([-facing] if side else [-1,1]):
     cx=X+sign*(hw//2-6)-round(dx*3);cy=ty+hh-9
-    line(gray(105),4,(cx,cy-5),(cx+lag,cy+2),(cx+lag-sign*3,cy+5))
-    line(gray(207),1,(cx,cy-4),(cx+lag,cy+2))
+    line(gray(105),4,(cx,cy-5),(cx+hair_lag,cy+2),(cx+hair_lag-sign*3,cy+5))
+    line(gray(207),1,(cx,cy-4),(cx+hair_lag,cy+2))
  layer(7)
  x=X-round(dx*13+dy*6); y=Y-25
  wind=[0,2,5,4,2,1,3,2,0,1,2,1][f]

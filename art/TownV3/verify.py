@@ -92,3 +92,6 @@ for sex in 'mf':
      if key not in loaded:loaded[key]=Image.open(folder/(key+'.png')).convert('RGBA')
      assert cell(loaded[key],row,f).tobytes()==p.tobytes(),(key,row,f)
 print('Runtime SHA-256 and west pose regeneration passed.')
+
+from gait import run
+run(folder)
