@@ -212,6 +212,14 @@ namespace Pixelive
         private Vector3 pendingTravel, target;
         private float remaining;
         private float lastSnapshotTime = -1f;
+        private readonly List<TravelSegment> queuedTravel = new List<TravelSegment>(4);
+
+        private struct TravelSegment
+        {
+            public Vector3 travel;
+            public float duration;
+            public Vector3 end;
+        }
         public bool Active => root.activeSelf;
         public int Frame => previous;
 
@@ -228,12 +236,13 @@ namespace Pixelive
 
         public bool Snapshot(Vector2 logical, PixelivePlazaConfig plaza, string role, string appearance)
         {
-            target = plaza.Project(logical);
+            Vector3 previousEnd = plaza.Project(pose.LastLogicalPos);
+            Vector3 nextEnd = plaza.Project(logical);
             var delta = logical - pose.LastLogicalPos;
             bool moving = delta.sqrMagnitude > 0.0001f;
             // Snapshots carry no server time. Play this displacement over the
-            // observed gap since the previous snapshot. Keep unfinished travel
-            // on the presentation root instead of consuming it in this call.
+            // observed gap since the previous snapshot. An unfinished segment
+            // keeps its remaining authoritative travel; the new segment waits.
             float now = Time.unscaledTime;
             float interval = 0.05f;
             if (lastSnapshotTime >= 0f)
@@ -242,17 +251,27 @@ namespace Pixelive
                 if (gap >= 0.001f) interval = Mathf.Min(gap, 0.25f);
             }
             lastSnapshotTime = now;
+            bool unfinished = remaining > 0f || queuedTravel.Count > 0;
             if (moving)
             {
-                pendingTravel = target - body.transform.position;
-                remaining = interval;
+                if (unfinished)
+                    queuedTravel.Add(new TravelSegment { travel = nextEnd - previousEnd, duration = interval, end = nextEnd });
+                else
+                {
+                    target = nextEnd;
+                    pendingTravel = target - body.transform.position;
+                    remaining = interval;
+                }
             }
-            else
+            else if (!unfinished)
             {
+                target = nextEnd;
                 pendingTravel = Vector3.zero;
                 remaining = 0;
                 motion.Snapshot(Vector3.zero, false, library.Spec.cycle);
             }
+            // A stop or a later move does not rewrite the active segment end.
+            // Logical authority still advances to this snapshot below.
             string key = role + "|" + appearance;
             if (outfitKey != key)
             {
@@ -322,6 +341,7 @@ namespace Pixelive
             target = next;
             pendingTravel = Vector3.zero;
             remaining = 0;
+            queuedTravel.Clear();
             body.transform.position = next;
         }
 
@@ -335,13 +355,24 @@ namespace Pixelive
             }
             group.sortingOrder = body.sortingOrder;
             var spec = library.Spec;
-            if (remaining > 0)
+            float budget = dt;
+            while (budget > 0f && (remaining > 0f || queuedTravel.Count > 0))
             {
-                float step = Mathf.Min(remaining, dt);
+                if (remaining <= 0f)
+                {
+                    TravelSegment next = queuedTravel[0];
+                    queuedTravel.RemoveAt(0);
+                    pendingTravel = next.travel;
+                    remaining = next.duration;
+                    target = next.end;
+                }
+                if (remaining <= 0f) break;
+                float step = Mathf.Min(remaining, budget);
                 Vector3 travel = pendingTravel * (step / remaining);
-                if (step > 0) motion.Snapshot(travel, true, spec.cycle);
+                if (step > 0f) motion.Snapshot(travel, true, spec.cycle);
                 remaining -= step;
                 pendingTravel -= travel;
+                budget -= step;
             }
             // The body is the presentation root for shadow, marker and label.
             // Navigation and interaction continue reading the authoritative logical sample.

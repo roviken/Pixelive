@@ -1,4 +1,4 @@
-"""Rerunnable offline replay of Town8 snapshot travel at 3ba5eef.
+"""Rerunnable offline replay of the self Town8 snapshot travel path.
 
 Extracted from PixeliveAtlasActor.Snapshot and Tick. This is not a Unity,
 Windows, or WebGL measurement. Frames are 1 ms presentation steps.
@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 OUT = Path(__file__).resolve().parent / "out"
 SPEED = 0.004
 FRAME = 0.001
-COMMIT = "3ba5eef15272f9d0fb1b33145518cc108f48269d"
+COMMIT = "self-town8-queued-travel"
 
 
 def round4(v: float) -> float:
@@ -36,7 +36,7 @@ def fmt(p) -> str:
 
 
 class Town8Travel:
-    """Self Town8 travel from commit 3ba5eef. Snapshot retargets; Tick advances."""
+    """Self Town8 travel. Unfinished segments stay queued; Tick advances them in order."""
 
     def __init__(self, logical):
         self.logical = logical
@@ -46,28 +46,40 @@ class Town8Travel:
         self.presented = self.target
         self.last_time = None
         self.interval = 0.0
+        self.queue = []
 
     def snapshot(self, logical, now: float) -> dict:
         before = self.presented
         leftover = dist(self.pending, (0.0, 0.0))
+        previous_end = project(*self.logical)
+        next_end = project(*logical)
         delta = (logical[0] - self.logical[0], logical[1] - self.logical[1])
         moving = delta[0] * delta[0] + delta[1] * delta[1] > 0.0001
-        self.target = project(*logical)
         interval = 0.05
         if self.last_time is not None:
             gap = now - self.last_time
             if gap >= 0.001:
                 interval = min(gap, 0.25)
         self.last_time = now
-        # 3ba5eef does not consume leftover travel inside Snapshot.
+        unfinished = self.remaining > 0 or len(self.queue) > 0
         if moving:
-            self.pending = (self.target[0] - before[0], self.target[1] - before[1])
-            self.remaining = interval
-        else:
+            if unfinished:
+                self.queue.append((
+                    (next_end[0] - previous_end[0], next_end[1] - previous_end[1]),
+                    interval,
+                    next_end,
+                ))
+            else:
+                self.target = next_end
+                self.pending = (self.target[0] - before[0], self.target[1] - before[1])
+                self.remaining = interval
+            self.interval = interval
+        elif not unfinished:
+            self.target = next_end
             self.pending = (0.0, 0.0)
             self.remaining = 0.0
+            self.interval = 0.0
         self.logical = logical
-        self.interval = interval if moving else 0.0
         return {
             "moving": moving,
             "leftover": leftover,
@@ -76,11 +88,21 @@ class Town8Travel:
         }
 
     def tick(self, dt: float) -> None:
-        if self.remaining > 0:
-            step = min(self.remaining, dt)
+        budget = dt
+        while budget > 0 and (self.remaining > 0 or self.queue):
+            if self.remaining <= 0:
+                travel, duration, end = self.queue.pop(0)
+                self.pending = travel
+                self.remaining = duration
+                self.target = end
+                self.interval = duration
+            if self.remaining <= 0:
+                break
+            step = min(self.remaining, budget)
             travel = (self.pending[0] * (step / self.remaining), self.pending[1] * (step / self.remaining))
             self.remaining -= step
             self.pending = (self.pending[0] - travel[0], self.pending[1] - travel[1])
+            budget -= step
         self.presented = (self.target[0] - self.pending[0], self.target[1] - self.pending[1])
 
 
@@ -174,11 +196,11 @@ def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     alternate = [33, 50, 67, 33, 50, 67, 33, 50, 67]
     cases = [
-        ("alternate-straight", build_path(alternate, [(1.0, 0.0)] * 9), 0.08),
-        ("alternate-turn", build_path(alternate, [(1.0, 0.0)] * 6 + [(0.0, 1.0)] * 3), 0.08),
-        ("late-straight", build_path([50, 50, 120, 50, 150], [(1.0, 0.0)] * 5), 0.16),
-        ("stall-stop", build_path([50, 50, 50, 50, 50, 50], [(1.0, 0.0)] * 3 + [(0.0, 0.0)] * 3), 0.08),
-        ("stall-mid-travel", build_path([67, 33, 50, 50], [(1.0, 0.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)]), 0.08),
+        ("alternate-straight", build_path(alternate, [(1.0, 0.0)] * 9), 0.25),
+        ("alternate-turn", build_path(alternate, [(1.0, 0.0)] * 6 + [(0.0, 1.0)] * 3), 0.25),
+        ("late-straight", build_path([50, 50, 120, 50, 150], [(1.0, 0.0)] * 5), 0.25),
+        ("stall-stop", build_path([50, 50, 50, 50, 50, 50], [(1.0, 0.0)] * 3 + [(0.0, 0.0)] * 3), 0.25),
+        ("stall-mid-travel", build_path([67, 33, 50, 50], [(1.0, 0.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)]), 0.25),
     ]
     summary = []
     failed = False
@@ -189,11 +211,16 @@ def main() -> int:
         result = replay(name, snaps, settle)
         csv_path = OUT / f"step1-{name}.csv"
         write_csv(csv_path, result["rows"])
-        landed = dist(result["final_present"], result["final_target"]) <= 0.0005
+        landed = dist(result["final_present"], project(*result["final_logical"])) <= 0.0005
+        stall_snap = False
+        if name == "stall-mid-travel":
+            for row in result["rows"]:
+                if row["event"] == "stall" and float(row["frame_step"]) > 0.01:
+                    stall_snap = True
         line = (
             f"{name}: frames={len(result['rows'])} cum_logical={result['cum_logical']:.6f} "
             f"cum_present={result['cum_present']:.6f} gap={result['gap']:.6f} "
-            f"conserved={result['conserved']} landed={landed} "
+            f"conserved={result['conserved']} landed={landed} stall_snap={stall_snap} "
             f"max_frame_step={result['max_frame_step']:.6f} csv={csv_path}"
         )
         summary.append(line)
@@ -202,7 +229,7 @@ def main() -> int:
                 f"  arrival t_ms={int(round(t*1000))} leftover={leftover:.6f} "
                 f"snapshot_jump={jump:.6f} interval_ms={interval*1000:.1f}"
             )
-        if not result["conserved"] or not landed:
+        if not result["conserved"] or not landed or stall_snap:
             failed = True
     summary_path = OUT / "step1-summary.txt"
     summary_path.write_text("\n".join(summary) + "\n", encoding="utf-8")
