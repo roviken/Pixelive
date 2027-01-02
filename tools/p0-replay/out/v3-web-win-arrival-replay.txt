@@ -147,7 +147,7 @@ open_D_3s after_tick_then_snap: stalls=0 jumps=0 scr_rev=52 p50px=6.155 maxpx=6.
 On these recorded arrivals, the modified replay keeps early, mid, and late interval speed at the same walk speed.
 The previous interval playback is faster on early packets and slower on late packets.
 Some arrival frames slow by at most the 10 percent correction bound. No modified frame exceeded that bound.
-Body walk speed stayed constant on those frames. Remaining screen-reversal counts were not treated as a speed result.
+Outside those bounded arrival corrections, walk speed stayed constant. Remaining screen-reversal counts were not treated as a speed result.
 
 Synthetic offline checks, 1 ms frames, after the same prediction rules
 python tools/p0-replay/run.py passed.

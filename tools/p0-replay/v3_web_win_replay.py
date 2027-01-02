@@ -295,7 +295,7 @@ def main() -> int:
     lines.append("On these recorded arrivals, the modified replay keeps early, mid, and late interval speed at the same walk speed.")
     lines.append("The previous interval playback is faster on early packets and slower on late packets.")
     lines.append("Some arrival frames slow by at most the 10 percent correction bound. No modified frame exceeded that bound.")
-    lines.append("Body walk speed stayed constant on those frames. Remaining screen-reversal counts were not treated as a speed result.")
+    lines.append("Outside those bounded arrival corrections, walk speed stayed constant. Remaining screen-reversal counts were not treated as a speed result.")
     lines.append("")
     lines.append("Synthetic offline checks, 1 ms frames, after the same prediction rules")
     lines.append("python tools/p0-replay/run.py passed.")
