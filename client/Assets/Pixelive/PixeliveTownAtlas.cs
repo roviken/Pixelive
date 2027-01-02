@@ -222,6 +222,9 @@ namespace Pixelive
         // Set when a held-key snapshot does not advance authority. Presentation
         // then stays on the stop side of that authoritative point.
         private bool authorityHeldStop;
+        // A start snapshot can still be idle before the server takes the first step.
+        // Only a stop after authority has moved during this hold is a real stop.
+        private bool authorityMovedWhileHeld;
         private PixelivePlazaConfig plaza;
         private readonly List<TravelSegment> queuedTravel = new List<TravelSegment>(4);
         // Presentation may lead the latest authority by this much logical walk
@@ -263,7 +266,11 @@ namespace Pixelive
             if (!selfPredict) return;
             driveLogical = held ? logical : Vector2.zero;
             driveHeld = held && logical.sqrMagnitude > 0.0001f;
-            if (!driveHeld) authorityHeldStop = false;
+            if (!driveHeld)
+            {
+                authorityHeldStop = false;
+                authorityMovedWhileHeld = false;
+            }
         }
 
         public PixeliveAtlasActor(PixeliveAtlasLibrary library, PixeliveTownActor pose, SpriteRenderer body)
@@ -307,6 +314,7 @@ namespace Pixelive
                 moving = false;
                 reanchorPending = true;
                 authorityHeldStop = false;
+                authorityMovedWhileHeld = false;
             }
             else if (selfPredict)
             {
@@ -316,10 +324,16 @@ namespace Pixelive
                 pendingTravel = Vector3.zero;
                 remaining = 0f;
                 target = nextEnd;
-                // A held key whose snapshot did not move is an authority stop.
-                // The first snapshots can still be at rest before the key, so
-                // this flag is set only while the key is already held.
-                authorityHeldStop = driveHeld && !moving;
+                // A held key whose snapshot did not move is an authority stop only
+                // after authority has already moved during this hold. The first
+                // snapshots can still be at rest before the server steps, and that
+                // idle packet must not pull the predicted body back.
+                if (moving)
+                {
+                    if (driveHeld) authorityMovedWhileHeld = true;
+                    authorityHeldStop = false;
+                }
+                else authorityHeldStop = driveHeld && authorityMovedWhileHeld;
             }
             else
             {
@@ -398,9 +412,9 @@ namespace Pixelive
             }
             body.enabled = false;
             root.SetActive(true);
-            // Self snapshots can arrive before the next presentation tick.
-            // Keep the drawn body within the lead limit of this authority point.
-            if (selfPredict) CapPresentationResidual();
+            // Self snapshots update the authority target only. A backlog or an
+            // outfit recovery closes any excess on later ticks, at walk or
+            // correction speed, instead of moving the body here.
             return true;
         }
 
@@ -486,7 +500,7 @@ namespace Pixelive
             if (walked > 0.0000001f) motion.Snapshot(dir * walked, true, cycle);
             else motion.Snapshot(Vector3.zero, false, cycle);
             body.transform.position = next;
-            CapPresentationResidual();
+            LimitLeadGap();
         }
 
         // Same stand test the server uses, applied only to presentation.
@@ -494,9 +508,77 @@ namespace Pixelive
         {
             if (plaza == null) return world;
             Vector2 logical = new Vector2(world.x + 2f * world.y, 2f * world.y - world.x);
-            Vector2 resolved = ResolvePresentation(logical);
-            if ((resolved - logical).sqrMagnitude <= 0.0000001f) return world;
+            // A point that already stands stays put. Any point that fails the
+            // stand test takes the resolved position, including a correction
+            // smaller than the old squared-distance epsilon.
+            if (CanStandPresentation(logical)) return world;
+            Vector2 resolved = EnsureStandable(ResolvePresentation(logical));
             return plaza.Project(resolved);
+        }
+
+        private bool CanStandPresentation(Vector2 pos)
+        {
+            float bound = plaza.PlayerCenterBounds;
+            float radius = plaza.PlayerRadius;
+            if (Mathf.Abs(pos.x) > bound || Mathf.Abs(pos.y) > bound) return false;
+            if (plaza.CircleObstacles != null)
+            {
+                foreach (var circle in plaza.CircleObstacles)
+                    if (Vector2.Distance(pos, circle.Center) < circle.Radius + radius) return false;
+            }
+            if (plaza.RectObstacles != null)
+            {
+                foreach (var rect in plaza.RectObstacles)
+                {
+                    float dx = pos.x - Mathf.Clamp(pos.x, rect.MinX, rect.MaxX);
+                    float dy = pos.y - Mathf.Clamp(pos.y, rect.MinY, rect.MaxY);
+                    if (dx * dx + dy * dy < radius * radius - 0.000001f) return false;
+                }
+            }
+            return true;
+        }
+
+        private Vector2 EnsureStandable(Vector2 logical)
+        {
+            Vector2 resolved = logical;
+            for (int iter = 0; iter < 4; iter++)
+            {
+                if (CanStandPresentation(resolved)) return resolved;
+                resolved = ResolvePresentation(resolved);
+                if (CanStandPresentation(resolved)) return resolved;
+                // Resolve can land a hair inside the stand radius. Step outward
+                // until the same stand test used by the plaza accepts the point.
+                if (plaza.CircleObstacles != null)
+                {
+                    foreach (var obs in plaza.CircleObstacles)
+                    {
+                        Vector2 delta = resolved - obs.Center;
+                        float dist = delta.magnitude;
+                        float minDist = obs.Radius + plaza.PlayerRadius;
+                        if (dist < minDist)
+                        {
+                            Vector2 dir = dist <= 0.0000001f ? Vector2.right : delta / dist;
+                            resolved = obs.Center + dir * (minDist + 0.0001f);
+                        }
+                    }
+                }
+                if (plaza.RectObstacles != null)
+                {
+                    foreach (var obs in plaza.RectObstacles)
+                    {
+                        float nearestX = Mathf.Clamp(resolved.x, obs.MinX, obs.MaxX);
+                        float nearestY = Mathf.Clamp(resolved.y, obs.MinY, obs.MaxY);
+                        Vector2 delta = new Vector2(resolved.x - nearestX, resolved.y - nearestY);
+                        float dist = delta.magnitude;
+                        if (dist < plaza.PlayerRadius)
+                        {
+                            Vector2 dir = dist <= 0.0000001f ? Vector2.down : delta / dist;
+                            resolved = new Vector2(nearestX, nearestY) + dir * (plaza.PlayerRadius + 0.0001f);
+                        }
+                    }
+                }
+            }
+            return resolved;
         }
 
         private Vector2 ResolvePresentation(Vector2 logical)
@@ -567,19 +649,30 @@ namespace Pixelive
             return new Vector2(Mathf.Clamp(px, -bound, bound), Mathf.Clamp(py, -bound, bound));
         }
 
-        // Consecutive snapshots before a tick can leave the body behind.
-        // The logical gap is capped at the same 0.36 limit used for lead.
-        private void CapPresentationResidual()
+        // Collision resolve can push the drawn body sideways past the lead limit.
+        // Pull that excess back after the stand resolve. A body behind authority
+        // is a lag: ticks close it, and this path does not snap it forward.
+        private void LimitLeadGap()
         {
-            if (!placed || plaza == null) return;
-            Vector3 world = body.transform.position;
-            Vector2 here = new Vector2(world.x + 2f * world.y, 2f * world.y - world.x);
+            if (!placed || plaza == null || !driveHeld) return;
             Vector2 auth = new Vector2(target.x + 2f * target.y, 2f * target.y - target.x);
-            Vector2 delta = here - auth;
-            float gap = delta.magnitude;
-            if (gap <= LeadLimit) return;
-            Vector2 capped = auth + delta / gap * LeadLimit;
-            body.transform.position = KeepStandable(plaza.Project(capped));
+            for (int iter = 0; iter < 8; iter++)
+            {
+                Vector3 world = body.transform.position;
+                Vector2 here = new Vector2(world.x + 2f * world.y, 2f * world.y - world.x);
+                Vector2 delta = here - auth;
+                float gap = delta.magnitude;
+                if (gap <= LeadLimit) return;
+                float mag = Mathf.Max(1f, driveLogical.magnitude);
+                float along = Vector2.Dot(delta, driveLogical) / mag;
+                if (along < 0f) return;
+                // Projecting the 0.36 point can land a hair over the limit.
+                // Aim just inside it so the stored presentation stays within 0.36.
+                float keep = Mathf.Min(LeadLimit, gap - 0.0001f);
+                if (keep < 0f) keep = 0f;
+                Vector2 capped = auth + delta / gap * keep;
+                body.transform.position = KeepStandable(plaza.Project(capped));
+            }
         }
 
         private Vector3 SettleToward(Vector3 pos, Vector3 goal, float dt)
@@ -633,6 +726,14 @@ namespace Pixelive
 
         public void Tick(float dt)
         {
+            // Layers can be hidden during an outfit reload. A placed self body
+            // still walks toward authority, and it is not moved onto the logical point.
+            if (selfPredict && placed && plaza != null && !Ready())
+            {
+                float hiddenCycle = library.Spec != null ? library.Spec.cycle : 0.8f;
+                TickSelf(dt, hiddenCycle);
+                return;
+            }
             if (!root.activeSelf || !Ready()) return;
             if (group.sortingLayerID != body.sortingLayerID)
             {

@@ -62,11 +62,13 @@ class RemoteSnapshotBuffer:
             distance = abs(self.samples[i][0] - play_at)
             farther = distance > worst + 0.0000001
             tied = abs(distance - worst) <= 0.0000001
-            older_or_later = tied and (
-                self.samples[i][0] < self.samples[drop][0] - 0.0000001
-                or (abs(self.samples[i][0] - self.samples[drop][0]) <= 0.0000001 and i > drop)
+            older = tied and self.samples[i][0] < self.samples[drop][0] - 0.0000001
+            same_time_earlier = (
+                tied
+                and abs(self.samples[i][0] - self.samples[drop][0]) <= 0.0000001
+                and i < drop
             )
-            if farther or older_or_later:
+            if farther or older or same_time_earlier:
                 worst = distance
                 drop = i
         return drop
@@ -270,7 +272,7 @@ def broken_window():
 
 def outfit_not_ready():
     """Self outfit reload. World must keep the body, then continue from it."""
-    from step1_town8_interval import Town8Travel
+    from step1_town8_interval import Town8Travel, unproject
 
     state = Town8Travel((2.0, 3.0))
     state.snapshot((2.0, 3.0), 0.0)
@@ -290,15 +292,43 @@ def outfit_not_ready():
     keeps_body = source_keeps_step2_rules()[0]
     # Current world rule. Without the keep, an unready atlas lands on the logical projection.
     after_fail = mid if keeps_body else logical_proj
-    # Layers ready. A kept body is not moved onto the logical projection.
-    continued = after_fail
+    # Layers not ready: authority keeps moving, and the placed body keeps ticking
+    # instead of freezing and then snapping when the atlas returns.
     if keeps_body:
-        state.presented = continued
+        state.presented = after_fail
+        for _ in range(4):
+            t += 0.05
+            logical = (round4(logical[0] + SPEED * 50.0), logical[1])
+            state.logical = logical
+            state.target = project(*logical)
+            state.tick(0.05)
+        hidden = state.presented
+        before_ready = state.presented
+        state.snapshot(logical, t + 0.05)
+        ready_jump = dist(before_ready, state.presented)
         state.tick(0.016)
         after_ready_tick = state.presented
+        continued = hidden
     else:
+        hidden = logical_proj
+        ready_jump = dist(mid, logical_proj)
         after_ready_tick = logical_proj
-    return mid, after_fail, continued, after_ready_tick, logical_proj
+        continued = logical_proj
+    return mid, after_fail, continued, after_ready_tick, logical_proj, ready_jump, unproject(*after_ready_tick)
+
+
+def same_time_burst():
+    buf = RemoteSnapshotBuffer()
+    logical = (2.0, -12.0)
+    latest = logical
+    for _ in range(12):
+        logical = (round4(logical[0] + 0.2), round4(logical[1] - 0.2))
+        latest = logical
+        buf.push(logical, 1.0)
+    kept = [pos for _, pos in buf.samples]
+    arrival = buf.try_present(1.0)
+    later = buf.try_present(1.100)
+    return kept, latest, arrival, later
 
 
 def source_keeps_step2_rules() -> tuple[bool, str]:
@@ -307,8 +337,21 @@ def source_keeps_step2_rules() -> tuple[bool, str]:
     atlas = (root / "client/Assets/Pixelive/PixeliveTownAtlas.cs").read_text(encoding="utf-8")
     old_cap = "while (samples.Count > Cap) samples.RemoveAt(0);"
     keep = "bool keepPresented = view.Atlas != null && view.Atlas.Placed && !view.Atlas.Active;"
-    ok = old_cap not in world and keep in world and "public bool Placed => placed;" in atlas
-    return ok, f"source_cap_keeps_playback={old_cap not in world} source_outfit_keeps_body={keep in world}"
+    keeps_latest = "i < drop" in world and "sameTimeEarlier" in world
+    start_idle = "authorityMovedWhileHeld" in atlas and "driveHeld && !moving" not in atlas
+    no_snap_cap = "CapPresentationResidual" not in atlas
+    ok = (
+        old_cap not in world
+        and keep in world
+        and "public bool Placed => placed;" in atlas
+        and keeps_latest
+        and start_idle
+        and no_snap_cap
+    )
+    return ok, (
+        f"source_cap_keeps_playback={old_cap not in world} source_outfit_keeps_body={keep in world} "
+        f"source_burst_keeps_latest={keeps_latest} source_start_idle={start_idle} source_no_snap_cap={no_snap_cap}"
+    )
 
 
 def main() -> int:
@@ -361,15 +404,31 @@ def main() -> int:
     )
     if not hole or not hole_retained or hole_lerped:
         failed = True
-    mid, after_fail, continued, after_tick, logical_proj = outfit_not_ready()
+    mid, after_fail, continued, after_tick, logical_proj, ready_jump, after_logical = outfit_not_ready()
     stayed = dist(mid, after_fail) <= 0.000001 and dist(after_fail, logical_proj) > 0.0005
-    continued_from_body = dist(continued, mid) <= 0.000001 and dist(after_tick, logical_proj) > 0.0005
+    # Hidden ticks may move the body, but recovery must not snap it onto the logical point
+    # or across a residual-cap jump.
+    continued_from_body = (
+        dist(after_tick, logical_proj) > 0.0005
+        and ready_jump <= 0.000001
+        and dist(continued, mid) > 0.0005
+    )
     summary.append(
         f"outfit-not-ready mid={mid} after_fail={after_fail} logical_proj={logical_proj} "
         f"stayed={stayed} continued={continued} after_ready_tick={after_tick} "
+        f"ready_jump={ready_jump:.6f} after_logical={after_logical} "
         f"continued_from_body={continued_from_body}"
     )
     if not stayed or not continued_from_body:
+        failed = True
+    kept, latest, arrival, later = same_time_burst()
+    kept_latest = bool(kept) and dist(kept[-1], latest) <= 0.000001
+    converged = later is not None and dist(later, latest) <= 0.000001
+    summary.append(
+        f"same-time-burst kept={len(kept)} latest={latest} arrival={arrival} after_100ms={later} "
+        f"kept_latest={kept_latest} converged={converged}"
+    )
+    if len(kept) > CAP or not kept_latest or not converged:
         failed = True
     source_ok, source_line = source_keeps_step2_rules()
     summary.append(source_line)

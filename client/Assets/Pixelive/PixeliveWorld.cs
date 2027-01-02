@@ -80,7 +80,9 @@ public sealed class PixeliveWorld : MonoBehaviour
         }
 
         // Over the cap, drop the sample farthest from the playback time.
-        // A tie drops the newer sample so the samples nearest playback stay.
+        // A distance tie drops the older sample so the samples nearest playback stay.
+        // The same arrival time drops the earlier sample, so a same-time burst
+        // keeps the latest authority instead of the first packets.
         int FarthestFrom(double playAt)
         {
             int drop = 0;
@@ -90,11 +92,11 @@ public sealed class PixeliveWorld : MonoBehaviour
                 double distance = Math.Abs(samples[i].At - playAt);
                 bool farther = distance > worst + 0.0000001;
                 bool tied = Math.Abs(distance - worst) <= 0.0000001;
-                // A distance tie drops the older sample. If the times also match,
-                // drop the later arrival so a same-time burst keeps the earlier positions.
-                bool olderOrLater = tied && (samples[i].At < samples[drop].At - 0.0000001
-                    || (Math.Abs(samples[i].At - samples[drop].At) <= 0.0000001 && i > drop));
-                if (farther || olderOrLater)
+                bool older = tied && samples[i].At < samples[drop].At - 0.0000001;
+                bool sameTimeEarlier = tied
+                    && Math.Abs(samples[i].At - samples[drop].At) <= 0.0000001
+                    && i < drop;
+                if (farther || older || sameTimeEarlier)
                 {
                     worst = distance;
                     drop = i;
