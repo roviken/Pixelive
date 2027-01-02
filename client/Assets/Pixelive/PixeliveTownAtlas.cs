@@ -213,7 +213,13 @@ namespace Pixelive
         private float remaining;
         private float lastSnapshotTime = -1f;
         private bool placed;
+        private bool reenter;
+        private bool reanchorPending;
         private readonly List<TravelSegment> queuedTravel = new List<TravelSegment>(4);
+        // Town walk is 0.004 logical units per ms. A snapshot may also include a
+        // collision push, bounded here by two player radii. There is no teleport flag.
+        private const float MoveSpeedPerMs = 0.004f;
+        private const float ReanchorSlack = 0.72f;
 
         private struct TravelSegment
         {
@@ -223,6 +229,10 @@ namespace Pixelive
         }
         public bool Active => root.activeSelf;
         public int Frame => previous;
+
+        // The next self snapshot is a room re-entry. Land on that projection and
+        // drop whatever travel belonged to the previous room.
+        public void BeginRoomReentry() => reenter = true;
 
         public PixeliveAtlasActor(PixeliveAtlasLibrary library, PixeliveTownActor pose, SpriteRenderer body)
         {
@@ -245,32 +255,47 @@ namespace Pixelive
             // observed gap since the previous snapshot. An unfinished segment
             // keeps its remaining authoritative travel; the new segment waits.
             float now = Time.unscaledTime;
+            float gap = lastSnapshotTime >= 0f ? now - lastSnapshotTime : 0.05f;
             float interval = 0.05f;
-            if (lastSnapshotTime >= 0f)
-            {
-                float gap = now - lastSnapshotTime;
-                if (gap >= 0.001f) interval = Mathf.Min(gap, 0.25f);
-            }
+            if (lastSnapshotTime >= 0f && gap >= 0.001f) interval = Mathf.Min(gap, 0.25f);
             lastSnapshotTime = now;
-            bool unfinished = remaining > 0f || queuedTravel.Count > 0;
-            if (moving)
+            // The playback cap stays 0.25 s. The re-anchor budget uses the observed
+            // gap, and at least 50 ms, so a same-frame packet is not treated as a jump.
+            float gapMs = Mathf.Max(gap * 1000f, 50f);
+            float jump = delta.magnitude;
+            bool discontinuity = reenter || (placed && jump > MoveSpeedPerMs * gapMs + ReanchorSlack);
+            reenter = false;
+            if (discontinuity)
             {
-                if (unfinished)
-                    queuedTravel.Add(new TravelSegment { travel = nextEnd - previousEnd, duration = interval, end = nextEnd });
-                else
+                queuedTravel.Clear();
+                pendingTravel = Vector3.zero;
+                remaining = 0f;
+                target = nextEnd;
+                moving = false;
+                reanchorPending = true;
+            }
+            else
+            {
+                bool unfinished = remaining > 0f || queuedTravel.Count > 0;
+                if (moving)
+                {
+                    if (unfinished)
+                        queuedTravel.Add(new TravelSegment { travel = nextEnd - previousEnd, duration = interval, end = nextEnd });
+                    else
+                    {
+                        target = nextEnd;
+                        Vector3 start = placed ? body.transform.position : previousEnd;
+                        pendingTravel = target - start;
+                        remaining = interval;
+                    }
+                }
+                else if (!unfinished)
                 {
                     target = nextEnd;
-                    Vector3 start = placed ? body.transform.position : previousEnd;
-                    pendingTravel = target - start;
-                    remaining = interval;
+                    pendingTravel = Vector3.zero;
+                    remaining = 0;
+                    motion.Snapshot(Vector3.zero, false, library.Spec.cycle);
                 }
-            }
-            else if (!unfinished)
-            {
-                target = nextEnd;
-                pendingTravel = Vector3.zero;
-                remaining = 0;
-                motion.Snapshot(Vector3.zero, false, library.Spec.cycle);
             }
             // A stop or a later move does not rewrite the active segment end.
             // Logical authority still advances to this snapshot below.
@@ -309,10 +334,19 @@ namespace Pixelive
             if (layers == null) return false;
             if (!Ready()) return false;
             pose.External(logical, moving, headHeight);
-            if (!placed)
+            if (reanchorPending || !placed)
             {
                 bool traveling = remaining > 0f || queuedTravel.Count > 0;
-                body.transform.position = traveling ? previousEnd : nextEnd;
+                body.transform.position = reanchorPending || !traveling ? nextEnd : previousEnd;
+                if (reanchorPending)
+                {
+                    queuedTravel.Clear();
+                    pendingTravel = Vector3.zero;
+                    remaining = 0f;
+                    target = nextEnd;
+                    motion.Snapshot(Vector3.zero, false, library.Spec.cycle);
+                    reanchorPending = false;
+                }
                 placed = true;
             }
             body.enabled = false;

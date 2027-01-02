@@ -926,6 +926,8 @@ public sealed class PixeliveWorld : MonoBehaviour
         {
             var stale = room;
             room = null;
+            // Drop the previous room's presentation queue before the next snapshot.
+            ClearActors();
             SafeLeave(stale);
         }
 
@@ -1342,7 +1344,8 @@ public sealed class PixeliveWorld : MonoBehaviour
             bool isSelf = room != null && p.id == room.SessionId;
             if (isSelf) selfPlayer = p;
 
-            if (!actors.TryGetValue(p.id, out var view))
+            bool created = !actors.TryGetValue(p.id, out var view);
+            if (created)
             {
                 view = CreateActorView(p, isSelf);
                 actors[p.id] = view;
@@ -1381,6 +1384,9 @@ public sealed class PixeliveWorld : MonoBehaviour
             }
             else
             {
+                // A reused self actor is a room re-entry. Land on the new spawn
+                // and clear the previous room's unfinished travel.
+                if (isFirstSnapshot && !created) view.Atlas?.BeginRoomReentry();
                 if (view.Atlas == null || !view.Atlas.Snapshot(logical, plazaConfig, p.roleId, p.appearance))
                     view.Pose.Snapshot(logical, plazaConfig, p.roleId, p.appearance, visualProvider.Resolve(p.roleId));
 

@@ -151,15 +151,17 @@ def main() -> int:
         f"long_gap_300ms: interval_s={interval:.3f} remaining_s={remaining:.3f} present={present}"
     )
     before, after_snap, after_tick, span, tick_step = teleport()
+    snapped = dist(after_snap, project(4.0, 0.0)) <= 0.0005
     lines.append(
         f"teleport: before={before} after_snap={after_snap} after_tick={after_tick} "
-        f"span={span:.6f} first_tick_step={tick_step:.6f} snapped_on_arrival={dist(before, after_snap) > 0.01}"
+        f"span={span:.6f} first_tick_step={tick_step:.6f} snapped_on_arrival={snapped}"
     )
     summary = OUT / "step1-60hz-summary.txt"
     summary.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("\n".join(lines))
     print(f"summary={summary}")
-    return 0
+    long_ok = abs(interval - 0.25) <= 1e-6
+    return 0 if snapped and long_ok else 1
 
 
 if __name__ == "__main__":

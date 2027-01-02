@@ -16,7 +16,8 @@ ROOT = Path(__file__).resolve().parents[2]
 OUT = Path(__file__).resolve().parent / "out"
 SPEED = 0.004
 FRAME = 0.001
-COMMIT = "self-town8-queued-travel"
+REANCHOR_SLACK = 0.72
+COMMIT = "self-town8-reanchor"
 
 
 def round4(v: float) -> float:
@@ -48,6 +49,11 @@ class Town8Travel:
         self.interval = 0.0
         self.queue = []
         self.placed = False
+        self.reenter = False
+        self.walk_distance = 0.0
+
+    def begin_room_reentry(self) -> None:
+        self.reenter = True
 
     def snapshot(self, logical, now: float) -> dict:
         before = self.presented
@@ -56,34 +62,47 @@ class Town8Travel:
         next_end = project(*logical)
         delta = (logical[0] - self.logical[0], logical[1] - self.logical[1])
         moving = delta[0] * delta[0] + delta[1] * delta[1] > 0.0001
+        gap = 0.05 if self.last_time is None else now - self.last_time
         interval = 0.05
-        if self.last_time is not None:
-            gap = now - self.last_time
-            if gap >= 0.001:
-                interval = min(gap, 0.25)
+        if self.last_time is not None and gap >= 0.001:
+            interval = min(gap, 0.25)
         self.last_time = now
-        unfinished = self.remaining > 0 or len(self.queue) > 0
-        if moving:
-            if unfinished:
-                self.queue.append((
-                    (next_end[0] - previous_end[0], next_end[1] - previous_end[1]),
-                    interval,
-                    next_end,
-                ))
-            else:
-                self.target = next_end
-                start = before if self.placed else previous_end
-                self.pending = (self.target[0] - start[0], self.target[1] - start[1])
-                self.remaining = interval
-            self.interval = interval
-        elif not unfinished:
-            self.target = next_end
+        gap_ms = max(gap * 1000.0, 50.0)
+        jump = math.hypot(delta[0], delta[1])
+        discontinuity = self.reenter or (self.placed and jump > SPEED * gap_ms + REANCHOR_SLACK)
+        self.reenter = False
+        reanchored = False
+        if discontinuity:
+            self.queue = []
             self.pending = (0.0, 0.0)
             self.remaining = 0.0
+            self.target = next_end
             self.interval = 0.0
-        if not self.placed:
+            moving = False
+            reanchored = True
+        else:
+            unfinished = self.remaining > 0 or len(self.queue) > 0
+            if moving:
+                if unfinished:
+                    self.queue.append((
+                        (next_end[0] - previous_end[0], next_end[1] - previous_end[1]),
+                        interval,
+                        next_end,
+                    ))
+                else:
+                    self.target = next_end
+                    start = before if self.placed else previous_end
+                    self.pending = (self.target[0] - start[0], self.target[1] - start[1])
+                    self.remaining = interval
+                self.interval = interval
+            elif not unfinished:
+                self.target = next_end
+                self.pending = (0.0, 0.0)
+                self.remaining = 0.0
+                self.interval = 0.0
+        if reanchored or not self.placed:
             traveling = self.remaining > 0 or len(self.queue) > 0
-            self.presented = previous_end if traveling else next_end
+            self.presented = next_end if reanchored or not traveling else previous_end
             self.placed = True
         self.logical = logical
         return {
@@ -91,6 +110,7 @@ class Town8Travel:
             "leftover": leftover,
             "interval": self.interval,
             "before": before,
+            "reanchored": reanchored,
         }
 
     def tick(self, dt: float) -> None:
@@ -106,6 +126,7 @@ class Town8Travel:
                 break
             step = min(self.remaining, budget)
             travel = (self.pending[0] * (step / self.remaining), self.pending[1] * (step / self.remaining))
+            self.walk_distance += dist(travel, (0.0, 0.0))
             self.remaining -= step
             self.pending = (self.pending[0] - travel[0], self.pending[1] - travel[1])
             budget -= step
@@ -187,6 +208,9 @@ def replay(name: str, snaps, settle_s: float):
         "final_logical": state.logical,
         "final_present": state.presented,
         "final_target": state.target,
+        "walk_distance": state.walk_distance,
+        "queue": len(state.queue),
+        "remaining": state.remaining,
     }
 
 
@@ -271,12 +295,98 @@ def check_emergency_stop(result, summary) -> bool:
     return leftover_at_stop > 0.01 and not stop_jump and result["conserved"] and landed
 
 
+def metrics(rows) -> dict:
+    steps = [float(row["frame_step"]) for row in rows]
+    moving = [step for step in steps if step > 1e-6]
+    typical = sorted(moving)[len(moving) // 2] if moving else 0.0
+    first_move = next((i for i, step in enumerate(steps) if step > 1e-6), len(steps))
+    return {
+        "stalls": sum(1 for step in steps if step <= 1e-6),
+        "moving_stalls": sum(1 for step in steps[first_move:] if step <= 1e-6),
+        "catchups": sum(1 for step in moving if typical > 0 and step > typical * 1.5),
+        "typical": typical,
+        "max_step": max(steps) if steps else 0.0,
+    }
+
+
+def check_reanchor(summary) -> bool:
+    ok = True
+    state = Town8Travel((0.0, 0.0))
+    state.snapshot((0.0, 0.0), 0.0)
+    state.tick(0.016)
+    walked = state.walk_distance
+    info = state.snapshot((4.0, 0.0), 0.050)
+    snapped = dist(state.presented, project(4.0, 0.0)) <= 0.0005
+    queue_clear = state.remaining <= 0 and len(state.queue) == 0
+    jump_not_walked = abs(state.walk_distance - walked) <= 1e-9
+    state.tick(0.016)
+    stayed = dist(state.presented, project(4.0, 0.0)) <= 0.0005
+    summary.append(
+        f"teleport: reanchored={info['reanchored']} snapped={snapped} queue_clear={queue_clear} "
+        f"jump_not_walked={jump_not_walked} stayed={stayed} present={fmt(state.presented)} "
+        f"walk_distance={state.walk_distance:.6f}"
+    )
+    if not (info["reanchored"] and snapped and queue_clear and jump_not_walked and stayed):
+        ok = False
+
+    state = Town8Travel((0.0, 0.0))
+    state.snapshot((0.0, 0.0), 0.0)
+    state.snapshot((0.2, 0.0), 0.050)
+    state.tick(0.010)
+    walked = state.walk_distance
+    info = state.snapshot((4.0, 0.0), 0.100)
+    summary.append(
+        f"teleport-while-queued: reanchored={info['reanchored']} present={fmt(state.presented)} "
+        f"queue={len(state.queue)} remaining={state.remaining:.3f} "
+        f"jump_not_walked={abs(state.walk_distance - walked) <= 1e-9}"
+    )
+    if not info["reanchored"] or dist(state.presented, project(4.0, 0.0)) > 0.0005 or state.queue or state.remaining > 0:
+        ok = False
+    if abs(state.walk_distance - walked) > 1e-9:
+        ok = False
+
+    state = Town8Travel((0.0, 0.0))
+    state.snapshot((0.0, 0.0), 0.0)
+    state.snapshot((0.2, 0.0), 0.050)
+    state.tick(0.010)
+    state.begin_room_reentry()
+    walked = state.walk_distance
+    info = state.snapshot((-12.5, -9.5), 0.080)
+    spawn = project(-12.5, -9.5)
+    summary.append(
+        f"room-reentry: reanchored={info['reanchored']} present={fmt(state.presented)} spawn={fmt(spawn)} "
+        f"queue={len(state.queue)} remaining={state.remaining:.3f} "
+        f"jump_not_walked={abs(state.walk_distance - walked) <= 1e-9}"
+    )
+    if not info["reanchored"] or dist(state.presented, spawn) > 0.0005 or state.queue or state.remaining > 0:
+        ok = False
+    if abs(state.walk_distance - walked) > 1e-9:
+        ok = False
+
+    state = Town8Travel((0.0, 0.0))
+    state.snapshot((0.0, 0.0), 0.0)
+    state.snapshot((0.2, 0.0), 0.050)
+    state.tick(0.016)
+    before = state.presented
+    info = state.snapshot((0.4, 0.0), 0.350)
+    summary.append(
+        f"long-gap-300ms: reanchored={info['reanchored']} snapped={dist(before, state.presented) > 0.01} "
+        f"interval={state.interval:.3f} remaining={state.remaining:.3f} present={fmt(state.presented)}"
+    )
+    if info["reanchored"] or dist(before, state.presented) > 0.01 or abs(state.interval - 0.25) > 1e-6:
+        ok = False
+    return ok
+
+
 def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     alternate = [33, 50, 67, 33, 50, 67, 33, 50, 67]
+    long_alternate = [33, 50, 67] * 20
     cases = [
         ("alternate-straight", build_path(alternate, [(1.0, 0.0)] * 9), 0.25),
         ("alternate-turn", build_path(alternate, [(1.0, 0.0)] * 6 + [(0.0, 1.0)] * 3), 0.25),
+        ("alternate-straight-3s", build_path(long_alternate + [50, 50, 50], [(1.0, 0.0)] * 60 + [(0.0, 0.0)] * 3), 0.40),
+        ("alternate-turn-3s", build_path(long_alternate + [50, 50, 50], [(1.0, 0.0)] * 40 + [(0.0, 1.0)] * 20 + [(0.0, 0.0)] * 3), 0.40),
         ("late-straight", build_path([50, 50, 120, 50, 150], [(1.0, 0.0)] * 5), 0.25),
         ("stall-stop", build_path([50, 50, 50, 50, 50, 50], [(1.0, 0.0)] * 3 + [(0.0, 0.0)] * 3), 0.25),
         ("stall-mid-travel", build_path([67, 33, 50, 50], [(1.0, 0.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)]), 0.25),
@@ -304,11 +414,27 @@ def main() -> int:
             f"max_frame_step={result['max_frame_step']:.6f} csv={csv_path}"
         )
         summary.append(line)
-        for t, leftover, jump, interval in result["arrivals"]:
+        if name.endswith("-3s"):
+            stats = metrics(result["rows"])
+            stop_rows = [row for row in result["rows"] if row["event"] == "stall"]
+            walk_rows = [row for row in result["rows"] if 33 <= int(row["time_ms"]) <= 2999]
+            walk_stalls = sum(1 for row in walk_rows if float(row["frame_step"]) <= 1e-6)
+            gap_after_stop = abs(float(result["rows"][-1]["cum_present"]) - float(result["rows"][-1]["cum_logical"]))
             summary.append(
-                f"  arrival t_ms={int(round(t*1000))} leftover={leftover:.6f} "
-                f"snapshot_jump={jump:.6f} interval_ms={interval*1000:.1f}"
+                f"  duration_ms={result['rows'][-1]['time_ms']} stalls={stats['stalls']} "
+                f"walk_stalls={walk_stalls} moving_stalls={stats['moving_stalls']} catchups={stats['catchups']} "
+                f"typical_step={stats['typical']:.6f} max_step={stats['max_step']:.6f} "
+                f"walk_distance={result['walk_distance']:.6f} gap_after_stop={gap_after_stop:.6f} "
+                f"gap_cleared={gap_after_stop <= 0.0005} stop_events={len(stop_rows)}"
             )
+            if gap_after_stop > 0.0005 or int(result["rows"][-1]["time_ms"]) < 3000:
+                failed = True
+        else:
+            for t, leftover, jump, interval in result["arrivals"]:
+                summary.append(
+                    f"  arrival t_ms={int(round(t*1000))} leftover={leftover:.6f} "
+                    f"snapshot_jump={jump:.6f} interval_ms={interval*1000:.1f}"
+                )
         if not result["conserved"] or not landed or stall_snap:
             failed = True
         if name == "stall-mid-travel" and not check_emergency_stop(result, summary):
@@ -321,6 +447,8 @@ def main() -> int:
                 failed = True
     spawn_ok = check_spawn_before_tick(summary)
     if not spawn_ok:
+        failed = True
+    if not check_reanchor(summary):
         failed = True
     summary_path = OUT / "step1-summary.txt"
     summary_path.write_text("\n".join(summary) + "\n", encoding="utf-8")
