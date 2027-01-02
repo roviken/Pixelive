@@ -458,8 +458,16 @@ namespace Pixelive
                 if (aheadAfter > leadProj) next -= dir * (aheadAfter - leadProj);
                 if (Vector3.Dot(next - pos, dir) < 0f) next = pos;
             }
-            Vector3 travel = next - pos;
-            if (travel.sqrMagnitude > 0.0000001f) motion.Snapshot(travel, true, cycle);
+            // Gait follows the walked projection only. Correction and settle
+            // move the body, and they do not advance the walk cycle.
+            float walked = 0f;
+            if (driveHeld && !authorityHeldStop && walkLen > 0.0000001f)
+            {
+                walked = Vector3.Dot(next - pos, dir);
+                if (walked < 0f) walked = 0f;
+                if (walked > walkLen) walked = walkLen;
+            }
+            if (walked > 0.0000001f) motion.Snapshot(dir * walked, true, cycle);
             else motion.Snapshot(Vector3.zero, false, cycle);
             body.transform.position = next;
         }
