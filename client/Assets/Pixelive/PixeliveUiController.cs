@@ -100,6 +100,8 @@ namespace Pixelive
         private readonly List<string> staleNicknameIds = new List<string>();
         private readonly List<Rect> hudExclusionScratch = new List<Rect>(8);
         private readonly List<PixeliveNicknameInput> nicknameInputsBuffer = new List<PixeliveNicknameInput>(8);
+        private readonly List<Label> centeredNicknameScratch = new List<Label>(8);
+        private readonly List<float> centeredAnchorXScratch = new List<float>(8);
         private string expandedNicknamePlayerId;
         private string openOverflowClusterKey;
         private bool hasOverflowPopoverContent;
@@ -1063,6 +1065,8 @@ namespace Pixelive
             PositionSpeech(safeBounds);
             // 1. Place visible labels
             activeNicknameIds.Clear();
+            centeredNicknameScratch.Clear();
+            centeredAnchorXScratch.Clear();
             int leaderIndex = 0;
             for (int i = 0; i < nicknameSolver.Placed.Count; i++)
             {
@@ -1082,8 +1086,25 @@ namespace Pixelive
                 lbl.tooltip = placed.Input.FullName ?? string.Empty;
                 if (id == speechTarget) lbl.style.backgroundColor = (Color)new Color32(35, 88, 102, 255);
                 else lbl.style.backgroundColor = (Color)new Color32(11, 28, 54, 222);
-                lbl.style.left = placed.PanelRect.x;
-                lbl.style.top = placed.PanelRect.y;
+                // A centered label keeps its rendered center on the body anchor,
+                // even when the resolved box is wider than the estimated width.
+                // Layout is validated once after every label is placed.
+                bool centered = !placed.HasLeaderLine
+                    && Mathf.Abs(placed.PanelRect.center.x - placed.Input.AnchorPanelPos.x) <= 0.5f;
+                if (centered)
+                {
+                    lbl.style.left = placed.Input.AnchorPanelPos.x;
+                    lbl.style.top = placed.PanelRect.y;
+                    lbl.style.translate = new Translate(Length.Percent(-50), 0, 0);
+                    centeredNicknameScratch.Add(lbl);
+                    centeredAnchorXScratch.Add(placed.Input.AnchorPanelPos.x);
+                }
+                else
+                {
+                    lbl.style.left = 0;
+                    lbl.style.top = 0;
+                    lbl.style.translate = new Translate(placed.PanelRect.x, placed.PanelRect.y, 0);
+                }
                 lbl.style.width = placed.PanelRect.width;
                 lbl.style.height = placed.PanelRect.height;
 
@@ -1179,6 +1200,46 @@ namespace Pixelive
             {
                 HideOverflowPopover();
             }
+
+            AlignCenteredNicknames(safeBounds);
+        }
+
+        // worldBound stays on the previous layout until the panel validates.
+        // IPanel.Pick runs that validation, so the label box can be read and
+        // shifted onto the body anchor in the same frame. Clamped labels keep
+        // the solver rect, and a centered shift is reduced if it would leave
+        // the safe area.
+        private void AlignCenteredNicknames(Rect safeBounds)
+        {
+            var panel = worldLabelLayer != null ? worldLabelLayer.panel : null;
+            if (panel == null) return;
+
+            panel.Pick(Vector2.zero);
+            bool moved = false;
+            for (int i = 0; i < centeredNicknameScratch.Count; i++)
+            {
+                Label lbl = centeredNicknameScratch[i];
+                if (lbl == null || lbl.panel == null) continue;
+                Rect box = lbl.worldBound;
+                if (float.IsNaN(box.x) || float.IsNaN(box.width) || box.width <= 1f) continue;
+                if (box.width > safeBounds.width) continue;
+
+                float anchorX = centeredAnchorXScratch[i];
+                float dx = anchorX - box.center.x;
+                if (Mathf.Abs(dx) <= 0.01f) continue;
+
+                float shiftedMin = box.xMin + dx;
+                float shiftedMax = box.xMax + dx;
+                if (shiftedMin < safeBounds.xMin) dx += safeBounds.xMin - shiftedMin;
+                shiftedMax = box.xMax + dx;
+                if (shiftedMax > safeBounds.xMax) dx -= shiftedMax - safeBounds.xMax;
+                if (Mathf.Abs(dx) <= 0.01f) continue;
+
+                lbl.style.left = anchorX + dx;
+                moved = true;
+            }
+
+            if (moved) panel.Pick(Vector2.zero);
         }
 
         private Label CreateNicknameLabel(string playerId)
@@ -1186,6 +1247,12 @@ namespace Pixelive
             var lbl = new Label();
             lbl.pickingMode = PickingMode.Ignore;
             lbl.style.position = Position.Absolute;
+            lbl.style.left = 0;
+            lbl.style.top = 0;
+            lbl.style.marginLeft = 0;
+            lbl.style.marginRight = 0;
+            lbl.style.marginTop = 0;
+            lbl.style.marginBottom = 0;
             lbl.style.fontSize = WorldNicknameFontSize;
             lbl.style.unityFontStyleAndWeight = FontStyle.Bold;
             lbl.style.unityTextAlign = TextAnchor.MiddleCenter;

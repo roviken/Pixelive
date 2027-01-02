@@ -34,16 +34,175 @@ public sealed class PixeliveWorld : MonoBehaviour
         public int SeatIndex;
         public bool IsSelf;
         public bool IsReadySeated;
-        public bool IsMoving;
+        public bool IsMoving => Pose.IsMoving;
         public GameObject Root;
         public SpriteRenderer Body;
         public SpriteRenderer Shadow;
         public SpriteRenderer SelfMarker;
-        public PixeliveSpriteAnimator Animator;
-        public Vector2 LastLogicalPos;
-        public PixeliveFacing Facing = PixeliveFacing.SE;
+        public PixeliveTownActor Pose;
+        public PixeliveAtlasActor Atlas;
+        public Vector2 LastLogicalPos => Pose.LastLogicalPos;
         public string Appearance;
-        public bool UsesLayeredLook;
+        public readonly RemoteSnapshotBuffer Remote = new RemoteSnapshotBuffer();
+    }
+
+    // Remote samples are stamped with local monotonic time. The town snapshot
+    // itself has no server clock, tick, or sequence.
+    sealed class RemoteSnapshotBuffer
+    {
+        public const int Cap = 8;
+        public const double DelaySeconds = 0.100;
+        public const double MaxAgeSeconds = 0.500;
+
+        struct Sample
+        {
+            public double At;
+            public Vector2 Pos;
+        }
+
+        readonly List<Sample> samples = new List<Sample>(Cap);
+        // Arrival times removed by a cap or age drop. A playback window that
+        // crosses one of these times is incomplete and must not be interpolated.
+        readonly List<double> droppedAt = new List<double>();
+
+        public int Count => samples.Count;
+
+        public void Push(Vector2 pos, double arrivedAt)
+        {
+            samples.Add(new Sample { At = arrivedAt, Pos = pos });
+            Trim(arrivedAt);
+        }
+
+        void DropAt(int index)
+        {
+            droppedAt.Add(samples[index].At);
+            samples.RemoveAt(index);
+        }
+
+        // Over the cap, drop the sample farthest from the playback time.
+        // A distance tie drops the older sample so the samples nearest playback stay.
+        // The same arrival time drops the earlier sample, so a same-time burst
+        // keeps the latest authority instead of the first packets.
+        int FarthestFrom(double playAt)
+        {
+            int drop = 0;
+            double worst = Math.Abs(samples[0].At - playAt);
+            for (int i = 1; i < samples.Count; i++)
+            {
+                double distance = Math.Abs(samples[i].At - playAt);
+                bool farther = distance > worst + 0.0000001;
+                bool tied = Math.Abs(distance - worst) <= 0.0000001;
+                bool older = tied && samples[i].At < samples[drop].At - 0.0000001;
+                bool sameTimeEarlier = tied
+                    && Math.Abs(samples[i].At - samples[drop].At) <= 0.0000001
+                    && i < drop;
+                if (farther || older || sameTimeEarlier)
+                {
+                    worst = distance;
+                    drop = i;
+                }
+            }
+            return drop;
+        }
+
+        bool DroppedBetween(double fromAt, double toAt)
+        {
+            for (int i = 0; i < droppedAt.Count; i++)
+            {
+                if (droppedAt[i] > fromAt + 0.0000001 && droppedAt[i] < toAt - 0.0000001) return true;
+            }
+            return false;
+        }
+
+        Vector2 NearestSample(double playAt)
+        {
+            int best = 0;
+            double bestDistance = Math.Abs(samples[0].At - playAt);
+            for (int i = 1; i < samples.Count; i++)
+            {
+                double distance = Math.Abs(samples[i].At - playAt);
+                if (distance + 0.0000001 < bestDistance)
+                {
+                    bestDistance = distance;
+                    best = i;
+                }
+            }
+            return samples[best].Pos;
+        }
+
+        void ForgetPassedDrops(double playAt)
+        {
+            if (samples.Count == 0) return;
+            double oldest = samples[0].At;
+            for (int i = droppedAt.Count - 1; i >= 0; i--)
+            {
+                if (droppedAt[i] + 0.0000001 < oldest && droppedAt[i] + 0.0000001 < playAt)
+                    droppedAt.RemoveAt(i);
+            }
+        }
+
+        public void Trim(double now)
+        {
+            double playAt = now - DelaySeconds;
+            while (samples.Count > Cap) DropAt(FarthestFrom(playAt));
+            while (samples.Count >= 2 && samples[1].At <= playAt) samples.RemoveAt(0);
+            while (samples.Count > 1 && now - samples[0].At > MaxAgeSeconds) DropAt(0);
+            ForgetPassedDrops(playAt);
+        }
+
+        public bool TryPresent(double now, out Vector2 pos)
+        {
+            Trim(now);
+            if (samples.Count == 0)
+            {
+                pos = default;
+                return false;
+            }
+            double playAt = now - DelaySeconds;
+            int last = samples.Count - 1;
+            // A drop left a hole around the playback time. Hold a sample that
+            // is still in the buffer instead of interpolating that broken window.
+            if (last >= 1 && playAt > samples[0].At && playAt < samples[last].At)
+            {
+                for (int i = 1; i < samples.Count; i++)
+                {
+                    if (samples[i].At < playAt) continue;
+                    if (DroppedBetween(samples[i - 1].At, samples[i].At))
+                    {
+                        pos = NearestSample(playAt);
+                        return true;
+                    }
+                    break;
+                }
+            }
+            else if (playAt >= samples[last].At && DroppedBetween(samples[last].At, playAt + 0.0000001))
+            {
+                pos = NearestSample(playAt);
+                return true;
+            }
+            if (playAt <= samples[0].At)
+            {
+                pos = samples[0].Pos;
+                return true;
+            }
+            if (playAt >= samples[last].At)
+            {
+                pos = samples[last].Pos;
+                return true;
+            }
+            for (int i = 1; i < samples.Count; i++)
+            {
+                if (samples[i].At < playAt) continue;
+                Sample from = samples[i - 1];
+                Sample to = samples[i];
+                double span = to.At - from.At;
+                float u = span <= 0.000001 ? 1f : (float)((playAt - from.At) / span);
+                pos = Vector2.Lerp(from.Pos, to.Pos, u);
+                return true;
+            }
+            pos = samples[last].Pos;
+            return true;
+        }
     }
 
     private readonly Queue<Vector2> townRoute = new Queue<Vector2>();
@@ -79,6 +238,8 @@ public sealed class PixeliveWorld : MonoBehaviour
     private PixeliveArtCatalog artCatalog;
     private IPixeliveRoleVisualProvider visualProvider;
     private PixeliveTailorComposer tailorComposer;
+    private PixeliveTownQueue townQueue;
+    private PixeliveAtlasLibrary atlasLibrary;
     private PixeliveUiController ui;
     private PixeliveAudioManager audioManager;
     private PixeliveSnowfallVfx snowfallVfx;
@@ -197,6 +358,8 @@ public sealed class PixeliveWorld : MonoBehaviour
         artCatalog = Resources.Load<PixeliveArtCatalog>("PixeliveArtCatalog");
         visualProvider = new PixelivePlaceholderVisualProvider(blockSprite, artCatalog);
         tailorComposer = new PixeliveTailorComposer();
+        townQueue = new PixeliveTownQueue(tailorComposer);
+        atlasLibrary = PixeliveAtlasLibrary.Load();
 
         cam = Camera.main;
         if (cam != null)
@@ -466,6 +629,7 @@ public sealed class PixeliveWorld : MonoBehaviour
             PlaceFallbackObstacle(c, plazaConfig.Project(c.Center), isTree: false);
         }
 
+        var cabins = new Dictionary<Vector2, (Sprite walls, Sprite roof)>();
         // Buildings aligned to server AABB config
         for (int i = 0; i < plazaConfig.RectObstacles.Length; i++)
         {
@@ -492,30 +656,44 @@ public sealed class PixeliveWorld : MonoBehaviour
                     "coffee_shop" => new Color32(218, 196, 178, 255),
                     _ => Color.white,
                 };
+                var front = plazaConfig.Project(r.Center - r.Size * 0.5f);
+                if (!cabins.TryGetValue(r.Size, out var cabin))
+                {
+                    cabin = (PixeliveCabin.Project(artCatalog.CabinWallsBase, r.Size, false),
+                        PixeliveCabin.Project(artCatalog.CabinRoofFade, r.Size, true));
+                    cabins.Add(r.Size, cabin);
+                    rebuildDisposableAssets.Add(cabin.walls.texture);
+                    rebuildDisposableAssets.Add(cabin.walls);
+                    rebuildDisposableAssets.Add(cabin.roof.texture);
+                    rebuildDisposableAssets.Add(cabin.roof);
+                }
                 var wallsGo = new GameObject($"Bld_{r.Id}_Walls");
                 var wallsSr = wallsGo.AddComponent<SpriteRenderer>();
-                wallsSr.sprite = artCatalog.CabinWallsBase;
+                wallsSr.sprite = cabin.walls;
                 wallsSr.color = tint;
-                wallsGo.transform.position = pos;
+                wallsGo.transform.position = front;
                 PixeliveSorting.ApplyDynamic(wallsSr, pos.y, PixeliveSorting.BiasObstacle);
                 worldProps.Add(wallsGo);
 
                 var roofGo = new GameObject($"Bld_{r.Id}_Roof");
                 var roofSr = roofGo.AddComponent<SpriteRenderer>();
-                roofSr.sprite = artCatalog.CabinRoofFade;
+                roofSr.sprite = cabin.roof;
                 roofSr.color = tint;
-                roofGo.transform.position = pos;
+                roofGo.transform.position = front;
                 PixeliveSorting.ApplyDynamic(roofSr, pos.y, PixeliveSorting.BiasForegroundProp);
                 if (r.SupportsOcclusionFade)
                 {
                     var fader = roofGo.AddComponent<PixeliveOcclusionFade>();
-                    fader.Configure(new[] { roofSr }, new Rect(pos.x - 1.15f, pos.y - 0.05f, 2.3f, 1.7f), pos.y, PixeliveOcclusionFade.DefaultFadedAlpha);
+                    float halfWidth = (r.Size.x + r.Size.y) * 0.25f;
+                    fader.Configure(new[] { wallsSr, roofSr },
+                        new Rect(pos.x - halfWidth - 0.3f, pos.y, 2 * halfWidth + 0.6f, 3.8f),
+                        pos.y, PixeliveOcclusionFade.DefaultFadedAlpha);
                     occlusionFaders.Add(fader);
                 }
                 worldProps.Add(roofGo);
 
                 // #11 Cabin warm window light & spill decal
-                Vector3 spillPos = pos + new Vector3(0.25f, -0.35f, 0f);
+                Vector3 spillPos = front + new Vector3(r.Size.x * 0.21f, r.Size.x * 0.105f - 0.18f, 0f);
                 CreatePointLight2D($"Light_Window_{r.Id}", spillPos + new Vector3(0f, 0.55f, 0f), CabinWindowLightColor, 0.85f, 0.35f, 1.6f, 0.55f, worldLightLayers);
                 if (artCatalog.DecalWindowSpill != null)
                 {
@@ -564,7 +742,7 @@ public sealed class PixeliveWorld : MonoBehaviour
             PlaceDecorProp("Prop_Bench_SW", artCatalog.PropBenchSw, new Vector2(-4.5f, 4.5f));
             PlaceDecorProp("Prop_Notice", artCatalog.PropNoticeBoard, new Vector2(-6.5f, -9.0f));
             PlaceDecorProp("Prop_Mailbox", artCatalog.PropMailbox, new Vector2(-0.5f, 7.2f));
-            PlaceDecorProp("Prop_WoodStack", artCatalog.PropWoodStack, new Vector2(-12.8f, -2.0f));
+            PlaceDecorProp("Prop_WoodStack", artCatalog.PropWoodStack, new Vector2(-12.8f, -0.5f));
             PlaceDecorProp("Prop_CandyCane", artCatalog.PropCandyCanePost, new Vector2(7.5f, -2.5f));
             PlaceDecorProp("Prop_SnowballPile", artCatalog.PropSnowballPile, new Vector2(5.5f, 5.5f));
             PlaceDecorProp("Prop_TargetFlag", artCatalog.PropTargetFlag, new Vector2(14.0f, 13.5f));
@@ -840,6 +1018,8 @@ public sealed class PixeliveWorld : MonoBehaviour
         {
             var stale = room;
             room = null;
+            // Drop the previous room's presentation queue before the next snapshot.
+            ClearActors();
             SafeLeave(stale);
         }
 
@@ -1192,6 +1372,8 @@ public sealed class PixeliveWorld : MonoBehaviour
     {
         foreach (var view in actors.Values)
         {
+            view.Atlas?.Dispose();
+            view.Pose.Dispose();
             if (view.Root != null) Destroy(view.Root);
         }
         actors.Clear();
@@ -1254,12 +1436,15 @@ public sealed class PixeliveWorld : MonoBehaviour
             bool isSelf = room != null && p.id == room.SessionId;
             if (isSelf) selfPlayer = p;
 
-            if (!actors.TryGetValue(p.id, out var view))
+            bool created = !actors.TryGetValue(p.id, out var view);
+            if (created)
             {
                 view = CreateActorView(p, isSelf);
                 actors[p.id] = view;
             }
             view.DisplayName = p.name;
+            string previousAppearance = view.Appearance;
+            string previousRole = view.RoleId;
             view.RoleId = PixeliveRoles.Normalize(p.roleId);
             view.ActorKind = PixeliveActorKinds.Normalize(p.actorKind);
             view.SeatIndex = p.seatIndex;
@@ -1268,54 +1453,47 @@ public sealed class PixeliveWorld : MonoBehaviour
             view.Appearance = p.appearance;
 
             Vector2 logical = new Vector2(p.x, p.y);
-            Vector2 delta = logical - view.LastLogicalPos;
-            bool isMoving = delta.sqrMagnitude > 0.0001f;
-            view.IsMoving = isMoving;
-            if (isMoving)
+            bool remote = room != null && !isSelf;
+            if (remote)
             {
-                view.Facing = PixeliveCharacterAnimSpec.FromLogicalDelta(delta, view.Facing);
-            }
-            view.LastLogicalPos = logical;
-
-            var visual = visualProvider.Resolve(p.roleId);
-            var outfit = PixeliveAppearanceCatalog.ResolveNetworkOutfit(p.roleId, p.appearance);
-            var look = tailorComposer != null
-                ? tailorComposer.Compose(p.roleId, outfit, view.Facing, 280f)
-                : null;
-            if (look != null && look.Sprite != null)
-            {
-                view.UsesLayeredLook = true;
-                view.Body.sprite = look.Sprite;
-                view.Body.color = Color.white;
-            }
-            else
-            {
-                view.UsesLayeredLook = false;
-                if (visual.SheetFrames == null && view.Body.sprite != visual.PlaceholderSprite)
+                double arrivedAt = Time.unscaledTimeAsDouble;
+                view.Remote.Push(logical, arrivedAt);
+                if (!view.Remote.TryPresent(arrivedAt, out var shown)) shown = logical;
+                bool outfitChanged = previousAppearance != p.appearance || previousRole != view.RoleId;
+                bool atlasActive = view.Atlas != null && view.Atlas.Active;
+                if (!atlasActive || outfitChanged)
                 {
-                    view.Body.sprite = visual.PlaceholderSprite;
+                    if (view.Atlas == null || !view.Atlas.Snapshot(shown, plazaConfig, p.roleId, p.appearance))
+                        view.Pose.Snapshot(logical, plazaConfig, p.roleId, p.appearance, visualProvider.Resolve(p.roleId));
                 }
-                view.Body.color = visual.Tint;
-            }
-
-            if (!view.UsesLayeredLook)
-            {
-                view.Animator.SetFacing(view.Facing);
-                view.Animator.Play(isMoving ? PixeliveAnimClip.Walk : PixeliveAnimClip.Idle);
-            }
-            else if (isMoving)
-            {
-                float bob = Mathf.Sin(Time.unscaledTime * 10f) * 0.03f;
-                view.Body.transform.localPosition = new Vector3(0f, bob, 0f);
+                view.Pose.AcceptAuthoritative(logical);
+                if (view.Atlas == null || !view.Atlas.Active)
+                {
+                    // An outfit reload that is not ready keeps the body where it
+                    // was shown. Only an actor that has not been placed follows the sample.
+                    bool keepPresented = view.Atlas != null && view.Atlas.Placed;
+                    Vector3 held = keepPresented ? view.Root.transform.position : plazaConfig.Project(shown);
+                    if (!keepPresented) view.Root.transform.position = held;
+                    PixeliveSorting.ApplyDynamic(view.Body, held.y, PixeliveSorting.BiasRemoteActor);
+                }
             }
             else
             {
-                view.Body.transform.localPosition = Vector3.zero;
-            }
+                // A reused self actor is a room re-entry. Land on the new spawn
+                // and clear the previous room's unfinished travel.
+                if (isFirstSnapshot && !created) view.Atlas?.BeginRoomReentry();
+                if (view.Atlas == null || !view.Atlas.Snapshot(logical, plazaConfig, p.roleId, p.appearance))
+                    view.Pose.Snapshot(logical, plazaConfig, p.roleId, p.appearance, visualProvider.Resolve(p.roleId));
 
-            Vector3 worldPos = plazaConfig.Project(logical);
-            view.Root.transform.position = worldPos;
-            PixeliveSorting.ApplyDynamic(view.Body, worldPos.y, isSelf ? PixeliveSorting.BiasLocalActor : PixeliveSorting.BiasRemoteActor);
+                Vector3 worldPos = plazaConfig.Project(logical);
+                // Layers not ready after an outfit change: keep the current body.
+                // A first placement or a room re-entry still lands on the logical projection.
+                bool keepPresented = view.Atlas != null && view.Atlas.Placed && !view.Atlas.Active;
+                if ((view.Atlas == null || !view.Atlas.Active) && !keepPresented)
+                    view.Root.transform.position = worldPos;
+                float sortY = keepPresented ? view.Root.transform.position.y : worldPos.y;
+                PixeliveSorting.ApplyDynamic(view.Body, sortY, isSelf ? PixeliveSorting.BiasLocalActor : PixeliveSorting.BiasRemoteActor);
+            }
 
             if (view.Shadow != null)
             {
@@ -1345,6 +1523,8 @@ public sealed class PixeliveWorld : MonoBehaviour
                 interactionHighlightUntil = 0f;
             }
             ui.CancelSpeaker(removedId);
+            actors[removedId].Atlas?.Dispose();
+            actors[removedId].Pose.Dispose();
             Destroy(actors[removedId].Root);
             actors.Remove(removedId);
         }
@@ -1437,17 +1617,8 @@ public sealed class PixeliveWorld : MonoBehaviour
         body.color = visual.Tint;
 
         var animator = root.AddComponent<PixeliveSpriteAnimator>();
-        animator.Initialize(body, visual.SheetFrames);
-        var outfit = PixeliveAppearanceCatalog.ResolveNetworkOutfit(player.roleId, player.appearance);
-        var look = tailorComposer != null
-            ? tailorComposer.Compose(player.roleId, outfit, PixeliveFacing.SE, 280f)
-            : null;
-        bool layered = look != null && look.Sprite != null;
-        if (layered)
-        {
-            body.sprite = look.Sprite;
-            body.color = Color.white;
-        }
+        // The creating snapshot binds exactly one renderer owner before the first draw.
+        animator.enabled = false;
 
         // #11 Contact shadow on GroundDecal layer
         SpriteRenderer shadow = null;
@@ -1466,13 +1637,13 @@ public sealed class PixeliveWorld : MonoBehaviour
         {
             var markerGo = new GameObject("SelfMarker");
             markerGo.transform.SetParent(root.transform, false);
-            markerGo.transform.localPosition = new Vector3(0f, 0.72f, 0f);
             marker = markerGo.AddComponent<SpriteRenderer>();
             marker.sprite = markerTriangleSprite;
             PixeliveSorting.ApplyBand(marker, PixeliveSorting.LayerWorldUi, PixeliveSorting.WorldUiOrder);
         }
 
-        return new ActorView
+        var pose = new PixeliveTownActor(townQueue, new Vector2(player.x, player.y), body, animator, marker);
+        var view = new ActorView
         {
             Id = player.id,
             DisplayName = player.name,
@@ -1484,11 +1655,35 @@ public sealed class PixeliveWorld : MonoBehaviour
             Body = body,
             Shadow = shadow,
             SelfMarker = marker,
-            Animator = animator,
-            LastLogicalPos = new Vector2(player.x, player.y),
+            Pose = pose,
+            Atlas = atlasLibrary == null ? null : new PixeliveAtlasActor(atlasLibrary, pose, body),
             Appearance = player.appearance,
-            UsesLayeredLook = layered,
         };
+        if (isSelf) view.Atlas?.EnableSelfPrediction();
+        return view;
+    }
+
+    private void TickTownPresentation(float elapsed)
+    {
+        atlasLibrary?.Tick();
+        double now = Time.unscaledTimeAsDouble;
+        foreach (var actor in actors.Values)
+        {
+            if (room != null && !actor.IsSelf && actor.Remote.TryPresent(now, out var shown))
+            {
+                Vector3 worldPos = plazaConfig.Project(shown);
+                if (actor.Atlas != null && actor.Atlas.Active)
+                    actor.Atlas.PresentBuffered(shown, plazaConfig);
+                else if (actor.Atlas == null || !actor.Atlas.Placed)
+                    actor.Root.transform.position = worldPos;
+                float sortY = actor.Atlas != null && actor.Atlas.Placed && !actor.Atlas.Active
+                    ? actor.Root.transform.position.y
+                    : worldPos.y;
+                PixeliveSorting.ApplyDynamic(actor.Body, sortY, PixeliveSorting.BiasRemoteActor);
+            }
+            actor.Atlas?.Tick(elapsed);
+        }
+        townQueue.Tick();
     }
 
     private void Update()
@@ -1504,6 +1699,17 @@ public sealed class PixeliveWorld : MonoBehaviour
         }
 
         if (room == null || stateMachine.State != PixeliveAppState.InTown) return;
+
+        // Predict self presentation from the held key before this frame's travel tick.
+        // Snapshot handling still writes the authoritative logical position on arrival.
+        if (room != null && actors.TryGetValue(room.SessionId, out var predictSelf) && predictSelf.Atlas != null)
+        {
+            bool inputBlocked = ui != null && (ui.IsTextInputFocused || ui.IsModalVisible || !Application.isFocused);
+            Vector2Int held = inputBlocked || controller == null ? Vector2Int.zero : controller.Read();
+            predictSelf.Atlas.SetSelfDrive(new Vector2(held.x, held.y), held != Vector2Int.zero);
+        }
+
+        TickTownPresentation(Time.unscaledDeltaTime);
 
         // B1: Heartbeat watchdog using clamped per-frame delta so WebGL background tabs
         // or Win64 window drags (>2.5s) never trigger a false disconnect on the resume frame.
@@ -1546,7 +1752,8 @@ public sealed class PixeliveWorld : MonoBehaviour
         if (cam != null && actors.TryGetValue(room.SessionId, out selfView) && selfView.Root != null)
         {
             Vector3 desired = selfView.Root.transform.position + Vector3.back * 10f;
-            camSmoothPos = Vector3.Lerp(camSmoothPos, desired, 1f - Mathf.Exp(-10f * Time.deltaTime));
+            // Camera follow uses the same unscaled presentation step as the body tick.
+            camSmoothPos = Vector3.Lerp(camSmoothPos, desired, 1f - Mathf.Exp(-10f * Time.unscaledDeltaTime));
             cam.transform.position = new Vector3(
                 Mathf.Round(camSmoothPos.x * CameraSnapPpu) / CameraSnapPpu,
                 Mathf.Round(camSmoothPos.y * CameraSnapPpu) / CameraSnapPpu,
@@ -1571,9 +1778,12 @@ public sealed class PixeliveWorld : MonoBehaviour
                     var feet = cam.WorldToViewportPoint(view.Root.transform.position);
                     if (feet.z <= 0 || feet.x < 0 || feet.x > 1 || feet.y < 0 || feet.y > 1) continue;
                 }
-                Vector3 headWorld = view.Root.transform.position + new Vector3(0f, view.IsSelf ? 0.98f : 0.88f, 0f);
+                Vector3 headWorld = view.Root.transform.position + new Vector3(0f, view.Pose.NameHeight(view.IsSelf), 0f);
                 Vector2 anchorPanel = ui.WorldToPanel(cam, headWorld);
                 float distSq = view.IsSelf ? 0f : (view.LastLogicalPos - selfLogical).sqrMagnitude;
+                var faceTop = ui.WorldToPanel(cam, view.Root.transform.position + Vector3.up * view.Pose.HeadHeight);
+                var faceBottom = ui.WorldToPanel(cam, view.Root.transform.position + Vector3.up * (view.Pose.HeadHeight * 0.48f));
+                float faceRadius = Mathf.Abs(faceBottom.y - faceTop.y) * 0.58f;
                 nicknameInputsScratch.Add(new PixeliveNicknameInput
                 {
                     PlayerId = view.Id,
@@ -1586,6 +1796,7 @@ public sealed class PixeliveWorld : MonoBehaviour
                     IsInteractionTarget = highlightValid && view.Id == interactionHighlightPlayerId,
                     DistanceSqToSelf = distSq,
                     AnchorPanelPos = anchorPanel,
+                    FaceBounds = new Rect(faceTop.x - faceRadius, faceTop.y, 2 * faceRadius, Mathf.Abs(faceBottom.y - faceTop.y)),
                 });
             }
             ui.UpdateWorldNicknames(cam, nicknameInputsScratch);
@@ -1684,8 +1895,12 @@ public sealed class PixeliveWorld : MonoBehaviour
         foreach (var circle in plazaConfig.CircleObstacles)
             if (Vector2.Distance(pos,circle.Center)<circle.Radius+radius) return false;
         foreach (var rect in plazaConfig.RectObstacles)
-            if (pos.x>rect.MinX-radius && pos.x<rect.MaxX+radius &&
-                pos.y>rect.MinY-radius && pos.y<rect.MaxY+radius) return false;
+        {
+            // Match server resolvePosition: the player's circular footprint rounds AABB corners.
+            float dx = pos.x - Mathf.Clamp(pos.x, rect.MinX, rect.MaxX);
+            float dy = pos.y - Mathf.Clamp(pos.y, rect.MinY, rect.MaxY);
+            if (dx * dx + dy * dy < radius * radius - 0.000001f) return false;
+        }
         return true;
     }
 
@@ -1787,6 +2002,8 @@ public sealed class PixeliveWorld : MonoBehaviour
         SafeLeave(room);
         room = null;
         ui?.Dispose();
+        atlasLibrary?.Dispose();
+        townQueue?.Dispose();
         tailorComposer?.Dispose();
         DisposeRuntimeAssets();
     }

@@ -36,7 +36,9 @@ namespace Pixelive
             trackedPlayer = player;
         }
 
-        private void Update()
+        private void Update() => TickFade(Time.deltaTime);
+
+        public void TickFade(float elapsed)
         {
             if (targets == null || targets.Length == 0) return;
 
@@ -51,7 +53,7 @@ namespace Pixelive
             float goal = shouldFade ? fadedAlpha : 1f;
             if (Mathf.Abs(currentAlpha - goal) < 0.002f) return;
 
-            currentAlpha = Mathf.Lerp(currentAlpha, goal, 1f - Mathf.Exp(-fadeSpeed * Time.deltaTime));
+            currentAlpha = Mathf.Lerp(currentAlpha, goal, 1f - Mathf.Exp(-fadeSpeed * elapsed));
             ApplyAlpha(currentAlpha);
         }
 
