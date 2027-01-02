@@ -9,6 +9,7 @@ namespace Pixelive
     public sealed class PixeliveTownAtlas
     {
         public int cellWidth = 96, cellHeight = 144, footX = 48, footY = 132;
+        // Default cycle is 0.8 projected units. A loaded Town8 manifest replaces it.
         public float ppu = 144, cycle = 0.8f, idleFps = 4;
         public Layer[] layers;
 
