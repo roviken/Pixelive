@@ -81,6 +81,7 @@ namespace Pixelive
         private int phase = -1, axis;
         private bool disposed;
         public Vector2 LastLogicalPos { get; private set; }
+        public void AcceptAuthoritative(Vector2 logical) => LastLogicalPos = logical;
         public bool IsMoving => phase >= 0;
         public float HeadHeight { get; private set; } = 0.88f;
         public float NameHeight(bool self) => HeadHeight + (self ? 0.25f : 0f);

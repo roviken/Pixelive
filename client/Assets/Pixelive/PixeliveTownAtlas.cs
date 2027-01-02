@@ -310,6 +310,21 @@ namespace Pixelive
             return true;
         }
 
+        // Remote playback follows a buffered authoritative sample. This does not
+        // start a new snapshot segment and does not write the logical clock.
+        public void PresentBuffered(Vector2 logical, PixelivePlazaConfig plaza)
+        {
+            if (!root.activeSelf || !Ready()) return;
+            Vector3 next = plaza.Project(logical);
+            Vector3 travel = next - body.transform.position;
+            bool moving = travel.sqrMagnitude > 0.0000001f;
+            motion.Snapshot(moving ? travel : Vector3.zero, moving, library.Spec.cycle);
+            target = next;
+            pendingTravel = Vector3.zero;
+            remaining = 0;
+            body.transform.position = next;
+        }
+
         public void Tick(float dt)
         {
             if (!root.activeSelf || !Ready()) return;

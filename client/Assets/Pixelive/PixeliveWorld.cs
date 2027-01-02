@@ -43,6 +43,74 @@ public sealed class PixeliveWorld : MonoBehaviour
         public PixeliveAtlasActor Atlas;
         public Vector2 LastLogicalPos => Pose.LastLogicalPos;
         public string Appearance;
+        public readonly RemoteSnapshotBuffer Remote = new RemoteSnapshotBuffer();
+    }
+
+    // Remote samples are stamped with local monotonic time. The town snapshot
+    // itself has no server clock, tick, or sequence.
+    sealed class RemoteSnapshotBuffer
+    {
+        public const int Cap = 8;
+        public const double DelaySeconds = 0.100;
+        public const double MaxAgeSeconds = 0.500;
+
+        struct Sample
+        {
+            public double At;
+            public Vector2 Pos;
+        }
+
+        readonly List<Sample> samples = new List<Sample>(Cap);
+
+        public int Count => samples.Count;
+
+        public void Push(Vector2 pos, double arrivedAt)
+        {
+            samples.Add(new Sample { At = arrivedAt, Pos = pos });
+            Trim(arrivedAt);
+        }
+
+        public void Trim(double now)
+        {
+            double playAt = now - DelaySeconds;
+            while (samples.Count > Cap) samples.RemoveAt(0);
+            while (samples.Count >= 2 && samples[1].At <= playAt) samples.RemoveAt(0);
+            while (samples.Count > 1 && now - samples[0].At > MaxAgeSeconds) samples.RemoveAt(0);
+        }
+
+        public bool TryPresent(double now, out Vector2 pos)
+        {
+            Trim(now);
+            if (samples.Count == 0)
+            {
+                pos = default;
+                return false;
+            }
+            double playAt = now - DelaySeconds;
+            if (playAt <= samples[0].At)
+            {
+                pos = samples[0].Pos;
+                return true;
+            }
+            int last = samples.Count - 1;
+            if (playAt >= samples[last].At)
+            {
+                pos = samples[last].Pos;
+                return true;
+            }
+            for (int i = 1; i < samples.Count; i++)
+            {
+                if (samples[i].At < playAt) continue;
+                Sample from = samples[i - 1];
+                Sample to = samples[i];
+                double span = to.At - from.At;
+                float u = span <= 0.000001 ? 1f : (float)((playAt - from.At) / span);
+                pos = Vector2.Lerp(from.Pos, to.Pos, u);
+                return true;
+            }
+            pos = samples[last].Pos;
+            return true;
+        }
     }
 
     private readonly Queue<Vector2> townRoute = new Queue<Vector2>();
@@ -1280,6 +1348,8 @@ public sealed class PixeliveWorld : MonoBehaviour
                 actors[p.id] = view;
             }
             view.DisplayName = p.name;
+            string previousAppearance = view.Appearance;
+            string previousRole = view.RoleId;
             view.RoleId = PixeliveRoles.Normalize(p.roleId);
             view.ActorKind = PixeliveActorKinds.Normalize(p.actorKind);
             view.SeatIndex = p.seatIndex;
@@ -1288,12 +1358,36 @@ public sealed class PixeliveWorld : MonoBehaviour
             view.Appearance = p.appearance;
 
             Vector2 logical = new Vector2(p.x, p.y);
-            if (view.Atlas == null || !view.Atlas.Snapshot(logical, plazaConfig, p.roleId, p.appearance))
-                view.Pose.Snapshot(logical, plazaConfig, p.roleId, p.appearance, visualProvider.Resolve(p.roleId));
+            bool remote = room != null && !isSelf;
+            if (remote)
+            {
+                double arrivedAt = Time.realtimeSinceStartupAsDouble;
+                view.Remote.Push(logical, arrivedAt);
+                if (!view.Remote.TryPresent(arrivedAt, out var shown)) shown = logical;
+                bool outfitChanged = previousAppearance != p.appearance || previousRole != view.RoleId;
+                bool atlasActive = view.Atlas != null && view.Atlas.Active;
+                if (!atlasActive || outfitChanged)
+                {
+                    if (view.Atlas == null || !view.Atlas.Snapshot(shown, plazaConfig, p.roleId, p.appearance))
+                        view.Pose.Snapshot(logical, plazaConfig, p.roleId, p.appearance, visualProvider.Resolve(p.roleId));
+                }
+                view.Pose.AcceptAuthoritative(logical);
+                if (view.Atlas == null || !view.Atlas.Active)
+                {
+                    Vector3 held = plazaConfig.Project(shown);
+                    view.Root.transform.position = held;
+                    PixeliveSorting.ApplyDynamic(view.Body, held.y, PixeliveSorting.BiasRemoteActor);
+                }
+            }
+            else
+            {
+                if (view.Atlas == null || !view.Atlas.Snapshot(logical, plazaConfig, p.roleId, p.appearance))
+                    view.Pose.Snapshot(logical, plazaConfig, p.roleId, p.appearance, visualProvider.Resolve(p.roleId));
 
-            Vector3 worldPos = plazaConfig.Project(logical);
-            if (view.Atlas == null || !view.Atlas.Active) view.Root.transform.position = worldPos;
-            PixeliveSorting.ApplyDynamic(view.Body, worldPos.y, isSelf ? PixeliveSorting.BiasLocalActor : PixeliveSorting.BiasRemoteActor);
+                Vector3 worldPos = plazaConfig.Project(logical);
+                if (view.Atlas == null || !view.Atlas.Active) view.Root.transform.position = worldPos;
+                PixeliveSorting.ApplyDynamic(view.Body, worldPos.y, isSelf ? PixeliveSorting.BiasLocalActor : PixeliveSorting.BiasRemoteActor);
+            }
 
             if (view.Shadow != null)
             {
@@ -1464,8 +1558,20 @@ public sealed class PixeliveWorld : MonoBehaviour
     private void TickTownPresentation(float elapsed)
     {
         atlasLibrary?.Tick();
-        if (atlasLibrary != null)
-            foreach (var actor in actors.Values) actor.Atlas?.Tick(elapsed);
+        double now = Time.realtimeSinceStartupAsDouble;
+        foreach (var actor in actors.Values)
+        {
+            if (room != null && !actor.IsSelf && actor.Remote.TryPresent(now, out var shown))
+            {
+                Vector3 worldPos = plazaConfig.Project(shown);
+                if (actor.Atlas != null && actor.Atlas.Active)
+                    actor.Atlas.PresentBuffered(shown, plazaConfig);
+                else
+                    actor.Root.transform.position = worldPos;
+                PixeliveSorting.ApplyDynamic(actor.Body, worldPos.y, PixeliveSorting.BiasRemoteActor);
+            }
+            actor.Atlas?.Tick(elapsed);
+        }
         townQueue.Tick();
     }
 
