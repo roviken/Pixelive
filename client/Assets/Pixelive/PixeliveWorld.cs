@@ -1803,7 +1803,7 @@ public sealed class PixeliveWorld : MonoBehaviour
                 if (!view.IsSelf)
                 {
                     var feet = cam.WorldToViewportPoint(view.Root.transform.position);
-                    if (feet.z <= 0 || feet.x < 0 || feet.x > 1 || feet.y < 0 || feet.y > 1) continue;
+                    if (feet.z <= 0 || feet.x < -0.02f || feet.x > 1.02f || feet.y < -0.05f || feet.y > 1.08f) continue;
                 }
                 Vector3 headWorld = view.Root.transform.position + new Vector3(0f, view.Pose.NameHeight(view.IsSelf), 0f);
                 Vector2 anchorPanel = ui.WorldToPanel(cam, headWorld);
