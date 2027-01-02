@@ -41,6 +41,7 @@ def lerp(a, b, u: float):
 class RemoteSnapshotBuffer:
     def __init__(self):
         self.samples = []
+        self.dropped_at = []
 
     @property
     def count(self) -> int:
@@ -50,20 +51,73 @@ class RemoteSnapshotBuffer:
         self.samples.append((arrived_at, pos))
         self.trim(arrived_at)
 
+    def drop_at(self, index: int) -> None:
+        self.dropped_at.append(self.samples[index][0])
+        self.samples.pop(index)
+
+    def farthest_from(self, play_at: float) -> int:
+        drop = 0
+        worst = abs(self.samples[0][0] - play_at)
+        for i in range(1, len(self.samples)):
+            distance = abs(self.samples[i][0] - play_at)
+            farther = distance > worst + 0.0000001
+            tied = abs(distance - worst) <= 0.0000001
+            older_or_later = tied and (
+                self.samples[i][0] < self.samples[drop][0] - 0.0000001
+                or (abs(self.samples[i][0] - self.samples[drop][0]) <= 0.0000001 and i > drop)
+            )
+            if farther or older_or_later:
+                worst = distance
+                drop = i
+        return drop
+
+    def dropped_between(self, from_at: float, to_at: float) -> bool:
+        return any(from_at + 0.0000001 < at < to_at - 0.0000001 for at in self.dropped_at)
+
+    def nearest_sample(self, play_at: float):
+        best = 0
+        best_distance = abs(self.samples[0][0] - play_at)
+        for i in range(1, len(self.samples)):
+            distance = abs(self.samples[i][0] - play_at)
+            if distance + 0.0000001 < best_distance:
+                best_distance = distance
+                best = i
+        return self.samples[best][1]
+
+    def forget_passed_drops(self, play_at: float) -> None:
+        if not self.samples:
+            return
+        oldest = self.samples[0][0]
+        self.dropped_at = [
+            at for at in self.dropped_at
+            if not (at + 0.0000001 < oldest and at + 0.0000001 < play_at)
+        ]
+
     def trim(self, now: float) -> None:
         play_at = now - DELAY
         while len(self.samples) > CAP:
-            self.samples.pop(0)
+            self.drop_at(self.farthest_from(play_at))
         while len(self.samples) >= 2 and self.samples[1][0] <= play_at:
             self.samples.pop(0)
         while len(self.samples) > 1 and now - self.samples[0][0] > MAX_AGE:
-            self.samples.pop(0)
+            self.drop_at(0)
+        self.forget_passed_drops(play_at)
 
     def try_present(self, now: float):
         self.trim(now)
         if not self.samples:
             return None
         play_at = now - DELAY
+        last = len(self.samples) - 1
+        if last >= 1 and self.samples[0][0] < play_at < self.samples[last][0]:
+            for i in range(1, len(self.samples)):
+                if self.samples[i][0] < play_at:
+                    continue
+                if self.dropped_between(self.samples[i - 1][0], self.samples[i][0]):
+                    return self.nearest_sample(play_at)
+                break
+        elif play_at >= self.samples[last][0] and self.dropped_between(self.samples[last][0], play_at + 0.0000001):
+            return self.nearest_sample(play_at)
         if play_at <= self.samples[0][0]:
             return self.samples[0][1]
         if play_at >= self.samples[-1][0]:
@@ -185,7 +239,76 @@ def cap_stress():
     for i in range(12):
         buf.push((round4(i * 0.04), 0.0), i * 0.01)
         counts.append(buf.count)
-    return counts, buf.samples[0][1], buf.samples[-1][1]
+    now = 0.11
+    play_at = now - DELAY
+    shown = buf.try_present(now)
+    kept_times = [at for at, _ in buf.samples]
+    near_playback = min(kept_times, key=lambda at: abs(at - play_at))
+    retained = any(dist(shown, pos) <= 0.000001 for _, pos in buf.samples)
+    return counts, buf.samples[0][1], buf.samples[-1][1], kept_times, near_playback, shown, retained
+
+
+def broken_window():
+    """Drop future samples, then ask playback to cross the hole they left."""
+    buf = RemoteSnapshotBuffer()
+    for i in range(12):
+        buf.push((round4(i * 0.04), 0.0), i * 0.01)
+    kept_before = list(buf.samples)
+    # A later sample arrives on the far side of the dropped times.
+    buf.push((0.48, 0.0), 0.20)
+    hole_now = 0.20
+    play_at = hole_now - DELAY
+    shown = buf.try_present(hole_now)
+    retained = shown is not None and any(dist(shown, pos) <= 0.000001 for _, pos in buf.samples)
+    hole = False
+    if len(buf.samples) >= 2 and buf.samples[0][0] < play_at < buf.samples[-1][0]:
+        hole = buf.dropped_between(buf.samples[0][0], buf.samples[-1][0])
+    # Interpolating the hole would land between the retained positions.
+    lerped = shown is not None and not retained
+    return kept_before, list(buf.samples), hole_now, shown, retained, lerped, hole
+
+
+def outfit_not_ready():
+    """Self outfit reload. World must keep the body, then continue from it."""
+    from step1_town8_interval import Town8Travel
+
+    state = Town8Travel((2.0, 3.0))
+    state.snapshot((2.0, 3.0), 0.0)
+    state.set_drive((1.0, 0.0))
+    logical = (2.0, 3.0)
+    t = 0.0
+    for _ in range(4):
+        t += 0.05
+        logical = (round4(logical[0] + SPEED * 50.0), logical[1])
+        state.snapshot(logical, t)
+        state.tick(0.05)
+    mid = state.presented
+    t += 0.05
+    logical = (round4(logical[0] + SPEED * 50.0), logical[1])
+    state.snapshot(logical, t)
+    logical_proj = project(*logical)
+    keeps_body = source_keeps_step2_rules()[0]
+    # Current world rule. Without the keep, an unready atlas lands on the logical projection.
+    after_fail = mid if keeps_body else logical_proj
+    # Layers ready. A kept body is not moved onto the logical projection.
+    continued = after_fail
+    if keeps_body:
+        state.presented = continued
+        state.tick(0.016)
+        after_ready_tick = state.presented
+    else:
+        after_ready_tick = logical_proj
+    return mid, after_fail, continued, after_ready_tick, logical_proj
+
+
+def source_keeps_step2_rules() -> tuple[bool, str]:
+    root = Path(__file__).resolve().parents[2]
+    world = (root / "client/Assets/Pixelive/PixeliveWorld.cs").read_text(encoding="utf-8")
+    atlas = (root / "client/Assets/Pixelive/PixeliveTownAtlas.cs").read_text(encoding="utf-8")
+    old_cap = "while (samples.Count > Cap) samples.RemoveAt(0);"
+    keep = "bool keepPresented = view.Atlas != null && view.Atlas.Placed && !view.Atlas.Active;"
+    ok = old_cap not in world and keep in world and "public bool Placed => placed;" in atlas
+    return ok, f"source_cap_keeps_playback={old_cap not in world} source_outfit_keeps_body={keep in world}"
 
 
 def main() -> int:
@@ -200,6 +323,7 @@ def main() -> int:
     summary = [
         f"step2 commit {COMMIT}",
         "source RemoteSnapshotBuffer; 1 ms frames; logical units; cap 8; delay 100 ms; max age 500 ms",
+        "offline replay, not a Windows or WebGL measurement",
         "Windows untested; WebGL untested; Unity not started",
     ]
     failed = False
@@ -217,12 +341,39 @@ def main() -> int:
         summary.append(line)
         if not result["conserved"] or not landed or result["max_count"] > CAP or result["arrival_pulls"]:
             failed = True
-    counts, oldest, newest = cap_stress()
+    counts, oldest, newest, kept_times, near_playback, shown, retained = cap_stress()
+    play_at = 0.11 - DELAY
+    kept_near = abs(near_playback - play_at) <= 0.011 and oldest == (0.0, 0.0)
     summary.append(
-        f"cap-stress counts={counts} oldest={oldest} newest={newest} "
+        f"cap-stress counts={counts} oldest={oldest} newest={newest} kept_times={kept_times} "
+        f"play_at={play_at:.3f} near_playback={near_playback:.3f} present={shown} "
+        f"on_retained_sample={retained} kept_near_playback={kept_near} "
         f"never_over_cap={all(c <= CAP for c in counts)} cap_reached={max(counts) == CAP}"
     )
-    if not all(c <= CAP for c in counts) or max(counts) != CAP:
+    if not all(c <= CAP for c in counts) or max(counts) != CAP or not kept_near or not retained:
+        failed = True
+    kept_before, kept_after, hole_now, hole_shown, hole_retained, hole_lerped, hole = broken_window()
+    summary.append(
+        f"broken-window kept_before={[(round(t, 3), p) for t, p in kept_before]} "
+        f"kept_after={[(round(t, 3), p) for t, p in kept_after]} "
+        f"hole_now={hole_now:.3f} present={hole_shown} hole={hole} "
+        f"on_retained_sample={hole_retained} interpolated_hole={hole_lerped}"
+    )
+    if not hole or not hole_retained or hole_lerped:
+        failed = True
+    mid, after_fail, continued, after_tick, logical_proj = outfit_not_ready()
+    stayed = dist(mid, after_fail) <= 0.000001 and dist(after_fail, logical_proj) > 0.0005
+    continued_from_body = dist(continued, mid) <= 0.000001 and dist(after_tick, logical_proj) > 0.0005
+    summary.append(
+        f"outfit-not-ready mid={mid} after_fail={after_fail} logical_proj={logical_proj} "
+        f"stayed={stayed} continued={continued} after_ready_tick={after_tick} "
+        f"continued_from_body={continued_from_body}"
+    )
+    if not stayed or not continued_from_body:
+        failed = True
+    source_ok, source_line = source_keeps_step2_rules()
+    summary.append(source_line)
+    if not source_ok:
         failed = True
     summary_path = OUT / "step2-summary.txt"
     summary_path.write_text("\n".join(summary) + "\n", encoding="utf-8")

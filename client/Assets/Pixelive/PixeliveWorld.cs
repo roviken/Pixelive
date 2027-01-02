@@ -61,6 +61,9 @@ public sealed class PixeliveWorld : MonoBehaviour
         }
 
         readonly List<Sample> samples = new List<Sample>(Cap);
+        // Arrival times removed by a cap or age drop. A playback window that
+        // crosses one of these times is incomplete and must not be interpolated.
+        readonly List<double> droppedAt = new List<double>();
 
         public int Count => samples.Count;
 
@@ -70,12 +73,79 @@ public sealed class PixeliveWorld : MonoBehaviour
             Trim(arrivedAt);
         }
 
+        void DropAt(int index)
+        {
+            droppedAt.Add(samples[index].At);
+            samples.RemoveAt(index);
+        }
+
+        // Over the cap, drop the sample farthest from the playback time.
+        // A tie drops the newer sample so the samples nearest playback stay.
+        int FarthestFrom(double playAt)
+        {
+            int drop = 0;
+            double worst = Math.Abs(samples[0].At - playAt);
+            for (int i = 1; i < samples.Count; i++)
+            {
+                double distance = Math.Abs(samples[i].At - playAt);
+                bool farther = distance > worst + 0.0000001;
+                bool tied = Math.Abs(distance - worst) <= 0.0000001;
+                // A distance tie drops the older sample. If the times also match,
+                // drop the later arrival so a same-time burst keeps the earlier positions.
+                bool olderOrLater = tied && (samples[i].At < samples[drop].At - 0.0000001
+                    || (Math.Abs(samples[i].At - samples[drop].At) <= 0.0000001 && i > drop));
+                if (farther || olderOrLater)
+                {
+                    worst = distance;
+                    drop = i;
+                }
+            }
+            return drop;
+        }
+
+        bool DroppedBetween(double fromAt, double toAt)
+        {
+            for (int i = 0; i < droppedAt.Count; i++)
+            {
+                if (droppedAt[i] > fromAt + 0.0000001 && droppedAt[i] < toAt - 0.0000001) return true;
+            }
+            return false;
+        }
+
+        Vector2 NearestSample(double playAt)
+        {
+            int best = 0;
+            double bestDistance = Math.Abs(samples[0].At - playAt);
+            for (int i = 1; i < samples.Count; i++)
+            {
+                double distance = Math.Abs(samples[i].At - playAt);
+                if (distance + 0.0000001 < bestDistance)
+                {
+                    bestDistance = distance;
+                    best = i;
+                }
+            }
+            return samples[best].Pos;
+        }
+
+        void ForgetPassedDrops(double playAt)
+        {
+            if (samples.Count == 0) return;
+            double oldest = samples[0].At;
+            for (int i = droppedAt.Count - 1; i >= 0; i--)
+            {
+                if (droppedAt[i] + 0.0000001 < oldest && droppedAt[i] + 0.0000001 < playAt)
+                    droppedAt.RemoveAt(i);
+            }
+        }
+
         public void Trim(double now)
         {
             double playAt = now - DelaySeconds;
-            while (samples.Count > Cap) samples.RemoveAt(0);
+            while (samples.Count > Cap) DropAt(FarthestFrom(playAt));
             while (samples.Count >= 2 && samples[1].At <= playAt) samples.RemoveAt(0);
-            while (samples.Count > 1 && now - samples[0].At > MaxAgeSeconds) samples.RemoveAt(0);
+            while (samples.Count > 1 && now - samples[0].At > MaxAgeSeconds) DropAt(0);
+            ForgetPassedDrops(playAt);
         }
 
         public bool TryPresent(double now, out Vector2 pos)
@@ -87,12 +157,32 @@ public sealed class PixeliveWorld : MonoBehaviour
                 return false;
             }
             double playAt = now - DelaySeconds;
+            int last = samples.Count - 1;
+            // A drop left a hole around the playback time. Hold a sample that
+            // is still in the buffer instead of interpolating that broken window.
+            if (last >= 1 && playAt > samples[0].At && playAt < samples[last].At)
+            {
+                for (int i = 1; i < samples.Count; i++)
+                {
+                    if (samples[i].At < playAt) continue;
+                    if (DroppedBetween(samples[i - 1].At, samples[i].At))
+                    {
+                        pos = NearestSample(playAt);
+                        return true;
+                    }
+                    break;
+                }
+            }
+            else if (playAt >= samples[last].At && DroppedBetween(samples[last].At, playAt + 0.0000001))
+            {
+                pos = NearestSample(playAt);
+                return true;
+            }
             if (playAt <= samples[0].At)
             {
                 pos = samples[0].Pos;
                 return true;
             }
-            int last = samples.Count - 1;
             if (playAt >= samples[last].At)
             {
                 pos = samples[last].Pos;
@@ -1377,8 +1467,11 @@ public sealed class PixeliveWorld : MonoBehaviour
                 view.Pose.AcceptAuthoritative(logical);
                 if (view.Atlas == null || !view.Atlas.Active)
                 {
-                    Vector3 held = plazaConfig.Project(shown);
-                    view.Root.transform.position = held;
+                    // An outfit reload that is not ready keeps the body where it
+                    // was shown. Only an actor that has not been placed follows the sample.
+                    bool keepPresented = view.Atlas != null && view.Atlas.Placed;
+                    Vector3 held = keepPresented ? view.Root.transform.position : plazaConfig.Project(shown);
+                    if (!keepPresented) view.Root.transform.position = held;
                     PixeliveSorting.ApplyDynamic(view.Body, held.y, PixeliveSorting.BiasRemoteActor);
                 }
             }
@@ -1391,8 +1484,13 @@ public sealed class PixeliveWorld : MonoBehaviour
                     view.Pose.Snapshot(logical, plazaConfig, p.roleId, p.appearance, visualProvider.Resolve(p.roleId));
 
                 Vector3 worldPos = plazaConfig.Project(logical);
-                if (view.Atlas == null || !view.Atlas.Active) view.Root.transform.position = worldPos;
-                PixeliveSorting.ApplyDynamic(view.Body, worldPos.y, isSelf ? PixeliveSorting.BiasLocalActor : PixeliveSorting.BiasRemoteActor);
+                // Layers not ready after an outfit change: keep the current body.
+                // A first placement or a room re-entry still lands on the logical projection.
+                bool keepPresented = view.Atlas != null && view.Atlas.Placed && !view.Atlas.Active;
+                if ((view.Atlas == null || !view.Atlas.Active) && !keepPresented)
+                    view.Root.transform.position = worldPos;
+                float sortY = keepPresented ? view.Root.transform.position.y : worldPos.y;
+                PixeliveSorting.ApplyDynamic(view.Body, sortY, isSelf ? PixeliveSorting.BiasLocalActor : PixeliveSorting.BiasRemoteActor);
             }
 
             if (view.Shadow != null)
@@ -1574,9 +1672,12 @@ public sealed class PixeliveWorld : MonoBehaviour
                 Vector3 worldPos = plazaConfig.Project(shown);
                 if (actor.Atlas != null && actor.Atlas.Active)
                     actor.Atlas.PresentBuffered(shown, plazaConfig);
-                else
+                else if (actor.Atlas == null || !actor.Atlas.Placed)
                     actor.Root.transform.position = worldPos;
-                PixeliveSorting.ApplyDynamic(actor.Body, worldPos.y, PixeliveSorting.BiasRemoteActor);
+                float sortY = actor.Atlas != null && actor.Atlas.Placed && !actor.Atlas.Active
+                    ? actor.Root.transform.position.y
+                    : worldPos.y;
+                PixeliveSorting.ApplyDynamic(actor.Body, sortY, PixeliveSorting.BiasRemoteActor);
             }
             actor.Atlas?.Tick(elapsed);
         }

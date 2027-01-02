@@ -243,11 +243,16 @@ namespace Pixelive
             public Vector3 end;
         }
         public bool Active => root.activeSelf;
+        public bool Placed => placed;
         public int Frame => previous;
 
         // The next self snapshot is a room re-entry. Land on that projection and
         // drop whatever travel belonged to the previous room.
-        public void BeginRoomReentry() => reenter = true;
+        public void BeginRoomReentry()
+        {
+            reenter = true;
+            placed = false;
+        }
 
         // Self presentation predicts at walk speed. Remote actors never call this.
         public void EnableSelfPrediction() => selfPredict = true;
