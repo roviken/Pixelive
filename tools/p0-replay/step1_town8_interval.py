@@ -43,10 +43,11 @@ class Town8Travel:
         self.target = project(*logical)
         self.pending = (0.0, 0.0)
         self.remaining = 0.0
-        self.presented = self.target
+        self.presented = (0.0, 0.0)
         self.last_time = None
         self.interval = 0.0
         self.queue = []
+        self.placed = False
 
     def snapshot(self, logical, now: float) -> dict:
         before = self.presented
@@ -71,7 +72,8 @@ class Town8Travel:
                 ))
             else:
                 self.target = next_end
-                self.pending = (self.target[0] - before[0], self.target[1] - before[1])
+                start = before if self.placed else previous_end
+                self.pending = (self.target[0] - start[0], self.target[1] - start[1])
                 self.remaining = interval
             self.interval = interval
         elif not unfinished:
@@ -79,6 +81,10 @@ class Town8Travel:
             self.pending = (0.0, 0.0)
             self.remaining = 0.0
             self.interval = 0.0
+        if not self.placed:
+            traveling = self.remaining > 0 or len(self.queue) > 0
+            self.presented = previous_end if traveling else next_end
+            self.placed = True
         self.logical = logical
         return {
             "moving": moving,
@@ -192,6 +198,79 @@ def write_csv(path: Path, rows) -> None:
         writer.writerows(rows)
 
 
+def check_spawn_before_tick(summary) -> bool:
+    ok = True
+    for name, spawn, moved in (
+        ("two-packets-before-tick-origin", (0.0, 0.0), (0.2, 0.0)),
+        ("two-packets-before-tick-nonzero", (2.0, 3.0), (2.2, 3.0)),
+    ):
+        state = Town8Travel(spawn)
+        state.snapshot(spawn, 0.0)
+        before_tick = state.presented
+        logical_after_spawn = state.logical
+        state.snapshot(moved, 0.0)
+        start = state.presented
+        logical_after_move = state.logical
+        state.tick(0.001)
+        spawn_proj = project(*spawn)
+        started_at_spawn = dist(start, spawn_proj) <= 0.0005
+        started_at_origin = dist(start, (0.0, 0.0)) <= 0.0005 and dist(spawn_proj, (0.0, 0.0)) > 0.0005
+        logical_immediate = logical_after_spawn == spawn and logical_after_move == moved
+        summary.append(
+            f"{name}: placed_before_tick={fmt(before_tick)} start_after_move={fmt(start)} "
+            f"spawn_projection={fmt(spawn_proj)} started_at_spawn={started_at_spawn} "
+            f"started_at_origin={started_at_origin} logical_updates_immediately={logical_immediate} "
+            f"first_tick={fmt(state.presented)}"
+        )
+        if not started_at_spawn or started_at_origin or not logical_immediate:
+            ok = False
+        if name.endswith("nonzero") and dist(before_tick, spawn_proj) > 0.0005:
+            ok = False
+    # Appearance changes do not move logical position. While the atlas stays
+    # placed, a switch and a switch-back must not rewrite the walking body.
+    state = Town8Travel((2.0, 3.0))
+    state.snapshot((2.0, 3.0), 0.0)
+    state.snapshot((2.2, 3.0), 0.05)
+    state.tick(0.016)
+    walking = state.presented
+    state.snapshot((2.2, 3.0), 0.10)
+    after_switch = state.presented
+    state.tick(0.016)
+    continued = state.presented
+    state.snapshot((2.2, 3.0), 0.15)
+    after_back = state.presented
+    spawn_proj = project(2.0, 3.0)
+    pulled_back = (
+        dist(walking, after_switch) > 0.0005
+        or dist(continued, after_back) > 0.0005
+        or dist(after_back, spawn_proj) <= 0.0005
+        or dist(continued, walking) <= 0.0005
+    )
+    summary.append(
+        f"outfit-switch-back: walking={fmt(walking)} after_switch={fmt(after_switch)} "
+        f"continued={fmt(continued)} after_switch_back={fmt(after_back)} "
+        f"pulled_back={pulled_back}"
+    )
+    if pulled_back:
+        ok = False
+    return ok
+
+
+def check_emergency_stop(result, summary) -> bool:
+    stop_jump = False
+    leftover_at_stop = 0.0
+    for t, leftover, jump, _interval in result["arrivals"]:
+        if abs(t - 0.100) < 1e-9:
+            leftover_at_stop = leftover
+            stop_jump = jump > 0.01
+    landed = dist(result["final_present"], project(*result["final_logical"])) <= 0.0005
+    summary.append(
+        f"emergency-stop: leftover_at_stop={leftover_at_stop:.6f} stop_jump={stop_jump} "
+        f"conserved={result['conserved']} landed={landed} max_frame_step={result['max_frame_step']:.6f}"
+    )
+    return leftover_at_stop > 0.01 and not stop_jump and result["conserved"] and landed
+
+
 def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     alternate = [33, 50, 67, 33, 50, 67, 33, 50, 67]
@@ -201,6 +280,7 @@ def main() -> int:
         ("late-straight", build_path([50, 50, 120, 50, 150], [(1.0, 0.0)] * 5), 0.25),
         ("stall-stop", build_path([50, 50, 50, 50, 50, 50], [(1.0, 0.0)] * 3 + [(0.0, 0.0)] * 3), 0.25),
         ("stall-mid-travel", build_path([67, 33, 50, 50], [(1.0, 0.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)]), 0.25),
+        ("reverse-mid-travel", build_path([67, 33, 50, 50], [(1.0, 0.0), (-1.0, 0.0), (-1.0, 0.0), (-1.0, 0.0)]), 0.25),
     ]
     summary = []
     failed = False
@@ -231,6 +311,17 @@ def main() -> int:
             )
         if not result["conserved"] or not landed or stall_snap:
             failed = True
+        if name == "stall-mid-travel" and not check_emergency_stop(result, summary):
+            failed = True
+        if name == "reverse-mid-travel":
+            reverse_jump = any(row["event"] == "move" and float(row["frame_step"]) > 0.01 for row in result["rows"])
+            reverse_leftover = any(abs(t - 0.100) < 1e-9 and leftover > 0.01 for t, leftover, _jump, _interval in result["arrivals"])
+            summary.append(f"  reverse_jump={reverse_jump} unfinished_at_reverse={reverse_leftover}")
+            if reverse_jump or not reverse_leftover or not result["conserved"]:
+                failed = True
+    spawn_ok = check_spawn_before_tick(summary)
+    if not spawn_ok:
+        failed = True
     summary_path = OUT / "step1-summary.txt"
     summary_path.write_text("\n".join(summary) + "\n", encoding="utf-8")
     print("\n".join(summary))

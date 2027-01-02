@@ -212,6 +212,7 @@ namespace Pixelive
         private Vector3 pendingTravel, target;
         private float remaining;
         private float lastSnapshotTime = -1f;
+        private bool placed;
         private readonly List<TravelSegment> queuedTravel = new List<TravelSegment>(4);
 
         private struct TravelSegment
@@ -259,7 +260,8 @@ namespace Pixelive
                 else
                 {
                     target = nextEnd;
-                    pendingTravel = target - body.transform.position;
+                    Vector3 start = placed ? body.transform.position : previousEnd;
+                    pendingTravel = target - start;
                     remaining = interval;
                 }
             }
@@ -307,6 +309,12 @@ namespace Pixelive
             if (layers == null) return false;
             if (!Ready()) return false;
             pose.External(logical, moving, headHeight);
+            if (!placed)
+            {
+                bool traveling = remaining > 0f || queuedTravel.Count > 0;
+                body.transform.position = traveling ? previousEnd : nextEnd;
+                placed = true;
+            }
             body.enabled = false;
             root.SetActive(true);
             return true;
@@ -343,6 +351,7 @@ namespace Pixelive
             remaining = 0;
             queuedTravel.Clear();
             body.transform.position = next;
+            placed = true;
         }
 
         public void Tick(float dt)
